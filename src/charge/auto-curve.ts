@@ -8,8 +8,8 @@ import { CHARGE_MANAGER_STATE_DC } from "../fan/curve.ts";
 // readings in, a decision out, no I/O and no clock read. The half that touches the world is
 // ./auto.ts, the same split as src/fan/curve.ts and src/fan/auto.ts.
 //
-// The rule, whole: hold the pack AT 54 °C from both directions. One line does the work —
-// `headroomKelvin = (54 − T) − rate × REACTION_MIN`, how far below the setpoint the pack is
+// The rule, whole: hold the pack AT 57 °C from both directions. One line does the work —
+// `headroomKelvin = (57 − T) − rate × REACTION_MIN`, how far below the setpoint the pack is
 // predicted to be one reaction time from now — and the step is proportional to it, bounded, never
 // below 1 A. There is still no thermal model: the rate IS the measurement of the cooling, so sun,
 // wind, fan duty and ambient arrive already accounted for, and it needs no departure time because
@@ -62,25 +62,19 @@ export const CHARGE_AUTO_REASON = {
 export type ChargeAutoReason = (typeof CHARGE_AUTO_REASON)[keyof typeof CHARGE_AUTO_REASON];
 
 /**
- * The cliff. At a TRUE 55 °C the config-15 BMS clamp releases, the VCU finally sees the real pack
- * temperature, and the DC current collapses to ~19.5 A — measured 2026-09-07, twice, at a cost of
- * 42 minutes over two stops.
- *
- * ⚠️ A DERIVATION, not a preference: 55 is `LIMP_B_TEMP` and the clamp's release point, and it moves
- * if the BMS config or that parameter moves.
+ * The battery controller's configured clamp releases at a true 58 °C. The vehicle controller
+ * then sees the real pack temperature; historical release measurements are in docs/charge-auto.md.
  */
-export const CLIFF_C = 55;
+export const CLIFF_C = 58;
 
 /**
  * The setpoint. The controller holds the pack here from BOTH directions.
  *
- * ⚠️ Daniel watched the pack sit at 54 for a long time without touching 55 with the controller off,
- * so the equilibrium exists and charging below it leaves range on the table — the hotter the pack,
- * the larger the coolant-to-pack ΔT and the more heat the loop pulls out. `batt_temp_hi` is WHOLE
- * degrees, so a reading of 54 means anywhere in [54, 55): that is why nothing may RAISE from here,
+ * One degree below the battery controller's configured release. `batt_temp_hi` is WHOLE
+ * degrees, so a reading of 57 means anywhere in [57, 58): that is why nothing may RAISE from here,
  * and why the 0.5 K deadband below is not applied at or above it. docs/charge-auto.md.
  */
-export const TARGET_C = 54;
+export const TARGET_C = 57;
 
 /**
  * How far ahead the rule looks when deciding whether the pack is heading past the setpoint.
@@ -124,8 +118,8 @@ export const MAX_STEP_A = 15;
 /**
  * The deadband, in kelvin of predicted headroom: half a least count of a whole-degree sensor.
  *
- * ⚠️ Derived, not chosen, and applied ONLY BELOW the setpoint. At or above a reading of 54 the pack
- * may be at 54.99 and there is no slack to spend, so any positive rate acts there.
+ * ⚠️ Derived, not chosen, and applied ONLY BELOW the setpoint. At or above a reading of 57 the pack
+ * may be at 57.99 and there is no slack to spend, so any positive rate acts there.
  */
 export const QUANTISATION_K = 0.5;
 
@@ -246,10 +240,10 @@ export function decideChargeCurrent(input: ChargeAutoInput): ChargeAutoDecision 
 
   // ⚠️ AT THE SETPOINT, A BOUND IS NOT EVIDENCE OF HEATING. `bounded` is strictly positive by
   // construction — it says only "the reading did not move" — so feeding it into the law below at a
-  // reading of 54, where the headroom is already clamped to at most 0, guarantees a step down every
+  // reading of 57, where the headroom is already clamped to at most 0, guarantees a step down every
   // single tick. That is #163's "descend because it is stable" one level up, and it made the hold
   // Daniel asked for unreachable: NEAR_CEILING fired 0 times in 6 770 ticks of the frozen grid, and
-  // a pack sitting perfectly still at 54 for fifteen minutes was still being ratcheted down. Only a
+  // a pack sitting perfectly still at the setpoint for fifteen minutes was still being ratcheted down. Only a
   // FITTED slope can establish that a pack at the setpoint is heating; a pack past the cliff is
   // handled above, on temperature alone, where no rate is needed.
   if (temperature >= TARGET_C && (rate.kind === "bounded" || rate.kind === "not-rising")) {
@@ -258,16 +252,16 @@ export function decideChargeCurrent(input: ChargeAutoInput): ChargeAutoDecision 
 
   // The whole rule: how far below the setpoint the pack is predicted to be one reaction time from
   // now. Positive is room to give, negative is a move to take back. ⚠️ `headroomKelvin < 0` is
-  // algebraically the shipped time-to-cliff test aimed at 54 instead of 55, which is why the steep
+  // algebraically the time-to-cliff test aimed at 57 instead of 58, which is why the steep
   // -heating guard needs no branch of its own — it IS this line.
   //
   // ⚠️ AND BELOW THE SETPOINT A BOUND IS NOT EVIDENCE OF HEATING EITHER (#276). The guard above
-  // makes that argument at 54 and nothing made it at 53, where the same strictly-positive bound
-  // bought 1.2 K of phantom deficit and put the highest reading the rule could ever raise from at
-  // 52. A pack that did not rise contributes ZERO here; what it may not do is size the step.
+  // makes that argument at the setpoint; the same strictly-positive bound used to buy 1.2 K of
+  // phantom deficit below it and prevent a raise within two degrees of the target. A pack that
+  // did not rise contributes ZERO here; what it may not do is size the step.
   const headroomKelvin = predictedHeadroomKelvin(temperature, measuredRatePerMinute(rate), REACTION_MIN);
-  // ⚠️ Never raise at or above the setpoint. A reading of 54 can be a true 54.99, and this is the
-  // surviving half of the quantisation argument the 53/54 tiers were built on. Expressed as a hold
+  // ⚠️ Never raise at or above the setpoint. A reading of 57 can be a true 57.99, and this is the
+  // surviving half of the quantisation argument the old tiers were built on. Expressed as a hold
   // rather than by clamping the headroom to 0 and testing for it: that test was a float equality
   // that only ever worked because the clamp wrote the literal back.
   if (temperature >= TARGET_C && headroomKelvin >= 0) {

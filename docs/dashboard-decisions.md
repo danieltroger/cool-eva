@@ -664,7 +664,7 @@ The fault notice compares `peekServerTime()` against `active.ts`. Server time, n
 
 ### The derate knee — `views/charge.js`
 
-`DERATE_KNEE_C` = 55. This is the number that decides how long you stand at the charger, and it was invisible on this screen.
+This section records the earlier 35/55 °C clamp; current control and monitor limits are in [charge-auto.md](charge-auto.md#configured-limits). `DERATE_KNEE_C` was 55. This is the number that decides how long you stand at the charger, and it was invisible on this screen.
 
 The knee is exact rather than fitted, because it is what the BMS config does: the pack reports a flat 35 °C to the VCU and only starts telling the truth once a cell reaches 55 °C, at which point the VCU sees the real number and throttles. Visible in the log — across every sample where the true `batt_temp_hi` read 50, 51, 52, 53 or 54 °C, `batt_temp_hi_vcu` was exactly 35.0; at 55 °C it jumps to the real value.
 

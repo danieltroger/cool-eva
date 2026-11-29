@@ -1,5 +1,6 @@
 import { CLIFF_C, decideChargeCurrent, MIN_COMMAND_A, TARGET_C } from "../src/charge/auto-curve.ts";
 import { RATE_MIN_SPAN_MS, type TemperatureSample } from "../src/charge/rate.ts";
+import type { ArchiveSession } from "./archive-session.ts";
 import { ARCHIVE_SESSIONS } from "./charge-archive-sessions.ts";
 import { parseSamples, PLANT_CORNERS, replayClosedLoop, replayOpenLoop } from "./charge-auto-archive.ts";
 
@@ -17,6 +18,13 @@ import { parseSamples, PLANT_CORNERS, replayClosedLoop, replayOpenLoop } from ".
 
 const failures: string[] = [];
 
+// Preserve the archived timing and slopes at the new boundary. These are synthetic
+// temperature-shifted inputs; the closed-loop and cold-session checks still use the original data.
+const BOUNDARY_SESSIONS = ARCHIVE_SESSIONS.map(session => ({
+  ...session,
+  temperature: atCurrentTarget(session.temperature),
+}));
+
 // ── §1 ⚠️ A RETURN FROM THE SETPOINT BAND IS NOT PERMISSION (#280) ─────────
 //
 // 31 of the 50 charging crossings in the archive come back 55 → 54 inside a minute with ~50 A
@@ -30,17 +38,21 @@ const failures: string[] = [];
 // with no fitted rate the confident-headroom gate in src/charge/step.ts holds the raise long
 // before the wait is asked about. The pair differs in one thing — the band the reading fell OUT of.
 const SAW_TOOTH: TemperatureSample[] = [
-  { atMs: 0, celsius: 55 },
-  { atMs: 150_000, celsius: 54 },
-  { atMs: 300_000, celsius: 53 },
+  { atMs: 0, celsius: TARGET_C + 1 },
+  { atMs: 150_000, celsius: TARGET_C },
+  { atMs: 300_000, celsius: TARGET_C - 1 },
 ];
 const COOLING: TemperatureSample[] = [
-  { atMs: 0, celsius: 53 },
-  { atMs: 150_000, celsius: 52 },
-  { atMs: 300_000, celsius: 51 },
+  { atMs: 0, celsius: TARGET_C - 1 },
+  { atMs: 150_000, celsius: TARGET_C - 2 },
+  { atMs: 300_000, celsius: TARGET_C - 3 },
 ];
 for (const probe of [
-  { name: "a 54 → 53 return a minute after touching the setpoint", samples: SAW_TOOTH, hold: true },
+  {
+    name: `a ${TARGET_C} → ${TARGET_C - 1} return a minute after touching the setpoint`,
+    samples: SAW_TOOTH,
+    hold: true,
+  },
   { name: "the same shape two degrees lower, which really is cooling", samples: COOLING, hold: false },
 ]) {
   // ⚠️ The command lands at 250 s and the fall at 300 s, so the fall is the one thing that could
@@ -67,7 +79,7 @@ for (const probe of [
 let sessionsWithABandReturn = 0;
 let raisesAfterABandReturn = 0;
 let replays = 0;
-for (const session of ARCHIVE_SESSIONS) {
+for (const session of BOUNDARY_SESSIONS) {
   // ⚠️ Once per SESSION, not once per phase: the returns are a property of the logged temperature
   // and recomputing them inside the phase loop counted the fixture sixty times over.
   const returns = bandReturns(parseSamples(session.temperature));
@@ -207,9 +219,9 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log(
-  `✓ across ${ARCHIVE_SESSIONS.length} DC sessions on record and ${replays} session/phase replays, the rule never ` +
+  `✓ across ${ARCHIVE_SESSIONS.length} DC-session shapes translated to the current target and ${replays} session/phase replays, the rule never ` +
     `reads a return out of the ${TARGET_C} °C band as permission to raise (${sessionsWithABandReturn} sessions contain ` +
-    `one); on a two-node plant measured from the same archive and run at both corners it crosses ${CLIFF_C} °C ` +
+    `one); on an unshifted two-node archive plant run at both corners it crosses ${CLIFF_C} °C ` +
     `${controlledCrossings} times against the do-nothing baseline's ${baselineCrossings}, never more than the ` +
     `baseline on any session, with a longest train of ${worstTrain}, and delivers ` +
     `${controlledAmpHours.toFixed(0)} Ah against ${baselineAmpHours.toFixed(0)} over the same ${minutes.toFixed(0)} ` +
@@ -260,4 +272,12 @@ function decideOnArchiveRing(samples: TemperatureSample[], nowMs: number, lastCo
     nowMs,
   });
   return decision.kind === "command" && decision.amps > from ? "raise" : "hold";
+}
+
+/** Shift only the temperature; time and all original archive rows stay intact. */
+function atCurrentTarget(temperature: ArchiveSession["temperature"]): string {
+  const historicalTargetC = 54;
+  return parseSamples(temperature)
+    .map(sample => `${sample.atMs}:${sample.celsius + TARGET_C - historicalTargetC}`)
+    .join(" ");
 }

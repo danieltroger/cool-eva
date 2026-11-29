@@ -330,7 +330,7 @@ The floor is 0: turning DC charging DOWN is the safe direction, and is the obvio
 What the owner is told before pressing the button (the `warnings` array, which stays in the code):
 
 - ⚠️ It will probably do nothing. Across eight logged DC sessions the ceiling is the STATION, not the bike: station identity explains 84 % of the variance, the highest ever delivered is 73.2 A, and no station has offered even the 75 A already permitted.
-- ⚠️ 80 A is 1.25C for this pack. The cell datasheet allows 1.10C = 70.4 A, and only between 25 and 35 °C — and the VCU is shown 35 °C while the pack is really at 44-54 °C, so 91 % of DC charging time above 30 A is already over the cell's fast-charge ceiling. This raises the ceiling on an exposure that is already there.
+- ⚠️ 80 A is 1.25C for this pack. The cell datasheet allows 1.10C = 70.4 A, and only between 25 and 35 °C — and the VCU is shown 28 °C while the pack is really at 44-54 °C, so 91 % of DC charging time above 30 A is already over the cell's fast-charge ceiling. This raises the ceiling on an exposure that is already there.
 - A dealer visit reverts it. Parameter values are restored from Energica's server, keyed by VIN.
 
 Free verification, no charger needed: `0x625` b2 is the configured max DC current and is broadcast on a merely-awake bike. It should read the value you wrote (`0x50` for 80 A, `0x4B` for 75). If it does not, the write did not take.

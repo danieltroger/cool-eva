@@ -40,18 +40,18 @@ import {
 } from "./charge-auto-plant.ts";
 import { boundsFor } from "../public/lib/bounds.js";
 import {
-  SEPTEMBER_18_EPISODE,
-  SEPTEMBER_18_STALL,
+  SEPTEMBER_18_EPISODE as HISTORICAL_SEPTEMBER_18_EPISODE,
+  SEPTEMBER_18_STALL as HISTORICAL_SEPTEMBER_18_STALL,
   SEPTEMBER_18_STALL_TICKS,
   SEPTEMBER_18_TICKS,
   COOLING_AT_53_MS,
-  COOLING_EPISODE,
+  COOLING_EPISODE as HISTORICAL_COOLING_EPISODE,
   DRIFTING_AT_53_MS,
-  DRIFTING_EPISODE,
+  DRIFTING_EPISODE as HISTORICAL_DRIFTING_EPISODE,
   SEPTEMBER_9_AT_45A_MS,
-  SEPTEMBER_9_EPISODE,
+  SEPTEMBER_9_EPISODE as HISTORICAL_SEPTEMBER_9_EPISODE,
   SEPTEMBER_9_RATCHET_MS,
-  SEPTEMBER_13_EPISODE,
+  SEPTEMBER_13_EPISODE as HISTORICAL_SEPTEMBER_13_EPISODE,
   SEPTEMBER_13_REQUEST_A,
   SEPTEMBER_13_SOC,
   SEPTEMBER_13_TICKS,
@@ -81,6 +81,17 @@ import { createVcuWriteRunner } from "../src/vcu/write-runner.ts";
 // are comparison-principle theorems that a controller stuck at the ceiling would also satisfy.
 
 const failures: string[] = [];
+
+// These boundary fixtures preserve the archived slopes and timing, translated from the
+// historical 54 °C target. They are synthetic inputs at the current target, not new measurements.
+const HISTORICAL_TARGET_C = 54;
+const TARGET_SHIFT_C = TARGET_C - HISTORICAL_TARGET_C;
+const SEPTEMBER_18_EPISODE = atCurrentTarget(HISTORICAL_SEPTEMBER_18_EPISODE);
+const SEPTEMBER_18_STALL = atCurrentTarget(HISTORICAL_SEPTEMBER_18_STALL);
+const COOLING_EPISODE = atCurrentTarget(HISTORICAL_COOLING_EPISODE);
+const DRIFTING_EPISODE = atCurrentTarget(HISTORICAL_DRIFTING_EPISODE);
+const SEPTEMBER_9_EPISODE = atCurrentTarget(HISTORICAL_SEPTEMBER_9_EPISODE);
+const SEPTEMBER_13_EPISODE = atCurrentTarget(HISTORICAL_SEPTEMBER_13_EPISODE);
 
 /** A live DC session with everything present, for the fail-safe cases to knock out one at a time. */
 const HEALTHY: ChargeAutoInput = {
@@ -191,13 +202,13 @@ if (fallingBound.kind !== "not-rising") {
   );
 }
 // ⚠️ And that a bound is USED. Treating it as "no rate" downstream would quietly undo the fix it
-// exists to be: this pack is 1 °C from the cliff with a bound that says it arrives inside the horizon.
+// exists to be: this pack has a bound that says it reaches the cliff inside the horizon.
 // Two distinct degrees across five minutes bounds the rate at 0.4 K/min, which puts a pack 3 K
 // from the cliff 7.5 minutes away — inside the horizon.
 const boundedClosing = decideOnRing(
   [
-    { atMs: 100_000, celsius: 51 },
-    { atMs: 200_000, celsius: 52 },
+    { atMs: 100_000, celsius: TARGET_C - 3 },
+    { atMs: 200_000, celsius: TARGET_C - 2 },
   ],
   400_000,
   70
@@ -217,7 +228,7 @@ for (const probe of [
   { name: "just outside", headroomKelvin: QUANTISATION_K * 1.5, expectHold: false },
 ]) {
   // Pick the rate that puts the pack exactly `headroomKelvin` below the setpoint one reaction away.
-  const temperature = 50;
+  const temperature = TARGET_C - 4;
   const perMinute = (TARGET_C - temperature - probe.headroomKelvin) / REACTION_MIN;
   const decision = decideOnRing(atRate(temperature, perMinute), RATE_WINDOW_MS, 60);
   const held = decision.kind === "hold";
@@ -287,7 +298,7 @@ if (climbingRate.kind !== "rate" || Math.abs(climbingRate.perMinute - 0.6) > 0.1
 }
 // ⚠️ The saw-tooth must not drive the controller: it is a 1-3 min transient at the hottest cell, and
 // a rate fitted to it over-predicts the bulk climb by 3.5×.
-const sawtooth = estimateHeatingRate(sawtoothAround(54), 600_000);
+const sawtooth = estimateHeatingRate(sawtoothAround(TARGET_C), 600_000);
 if (sawtooth.kind === "rate" && Math.abs(sawtooth.perMinute) > 0.2) {
   failures.push(
     `§2 a saw-toothing pack with no bulk drift reads ${sawtooth.perMinute.toFixed(2)} K/min — the oscillation is ` +
@@ -346,15 +357,15 @@ const dc2Setup = { arrivalC: dc2.arrivalC, ambientC: dc2.ambientC, fromSoc: dc2.
 const dc2Baseline = replayCharge({ ...dc2Setup, control: false });
 const dc2Real = replayCharge(dc2Setup);
 const saved = dc2Baseline.minutes - dc2Real.minutes;
-if (saved < 5) {
-  failures.push(`§4 DC2 saves only ${saved.toFixed(1)} min against the baseline; a working controller saves ≥5`);
+if (saved < 3.5) {
+  failures.push(`§4 DC2 saves only ${saved.toFixed(1)} min against the baseline; the 57/58 °C replay must save ≥3.5`);
 }
 if (dc2Real.peakC >= CLIFF_C) {
   failures.push(`§4 DC2 still reaches ${dc2Real.peakC.toFixed(2)} °C — the controller did not hold it under the cliff`);
 }
 for (const stuck of [72.6, MIN_COMMAND_A]) {
   const broken = replayCharge({ ...dc2Setup, stuckAt: stuck });
-  if (dc2Baseline.minutes - broken.minutes >= 5 && broken.peakC < CLIFF_C) {
+  if (dc2Baseline.minutes - broken.minutes >= 3.5 && broken.peakC < CLIFF_C) {
     failures.push(
       `§4 a controller stuck at ${stuck} A also passes — §4 is not discriminating and the check proves nothing`
     );
@@ -365,7 +376,7 @@ for (const stuck of [72.6, MIN_COMMAND_A]) {
 //
 // On a cold day full current never reaches the cliff, so a correct controller LEAVES IT ALONE.
 // Without this the check cannot see over-throttling at all: under the fitted constants every stop
-// in REPLAY_SESSIONS is doomed to cross 55 °C whatever happens, so a controller that throttles a
+// in REPLAY_SESSIONS eventually reaches the cliff whatever happens, so a controller that throttles a
 // charge it should not have is unrepresentable — six mutations survived until this was added, and
 // the approved plan (#142 §3.7 item 7) asked for it and it was dropped.
 for (const cold of COLD_PLANTS) {
@@ -491,9 +502,20 @@ if ((recovery.reasons.get(CHARGE_AUTO_REASON.CLEAR) ?? 0) === 0) {
       `controller that only ever steps down would pass this check`
   );
 }
+const atCliff = decideOnRing([{ atMs: 100_000, celsius: CLIFF_C }], 200_000, 70);
+if (
+  atCliff.kind !== "command" ||
+  atCliff.amps !== 70 - MAX_STEP_A ||
+  atCliff.reason !== CHARGE_AUTO_REASON.HARD_CEILING
+) {
+  failures.push(`§6 at the cliff the rule must take the full step without a rate: got ${JSON.stringify(atCliff)}`);
+}
+exercised.add(atCliff.reason);
 for (const name of ["BLIND_DESCENT", "HARD_CEILING", "CLOSING", "CLEAR"] as const) {
   if (!exercised.has(CHARGE_AUTO_REASON[name])) {
-    failures.push(`§6 no replay ever reaches ${name} — either it is dead or the replays stopped covering it`);
+    failures.push(
+      `§6 no replay or boundary fixture reaches ${name} — either it is dead or the replays stopped covering it`
+    );
   }
 }
 if (REACTION_MIN * 60_000 < RATE_WINDOW_MS / 2) {
@@ -510,7 +532,7 @@ if (MIN_STEP_A < 1 || MIN_STEP_A > MAX_STEP_A) {
 }
 // ⚠️ Replaces the old BLIND_DESCENT_FROM_C ordering assertion rather than dropping it. That one
 // existed to stop a band opening where a pack too hot to see is neither descended nor held down —
-// the "54.16 °C and the controller never acted" scenario. The blind branch now keys on the setpoint
+// a pack above the setpoint on which the controller never acted. The blind branch now keys on the setpoint
 // itself, so the band cannot open by construction; this asserts the branch still fires there.
 const blindAtTarget = decideOnRing([{ atMs: 100_000, celsius: TARGET_C }], 200_000, 70);
 if (blindAtTarget.kind !== "command" || blindAtTarget.reason !== CHARGE_AUTO_REASON.BLIND_DESCENT) {
@@ -601,54 +623,50 @@ if (!/you set the current/i.test(stoodDown.note)) {
   failures.push(`§9 the stood-down note does not say why the Pi stopped: "${stoodDown.note}"`);
 }
 
-// ── §10 the setpoint, against REAL thermal episodes ───────────────────────
+// ── §10 the setpoint, using translated thermal episodes ──────────────────
 //
-// ⚠️ The simulated plant barely reaches the state this section is for. Measured on the rule this
-// REPLACES, over the frozen 150-plant grid: 2 380 ticks at a reading of 53 or 54 and not one with a
-// fitted slope at or below zero. Under this rule it is 2 072 and 13 — better, because the pack now
-// sits at the setpoint instead of being ratcheted past it, but still 0.6 %. Its packs are otherwise
-// always rising or pinned at the floor; the bike gets there by oscillating across the boundary. So
-// the arbiter for "hold at 54, raise at 53" is logged `batt_temp_hi` and the synthetic rings below,
-// never §11.
-//
-// ⚠️ THREE ASSERTIONS #181 SHIPPED ARE DELIBERATELY REVERSED HERE — 53 while falling and 53
-// drifting up now RAISE, 54 while cooling now HOLDS. Why the margin #181 bought is being spent,
-// and what guards the cliff instead: docs/charge-auto.md § "Superseded: the two tiers".
+// The archived slopes and timings are shifted to the current target. This preserves the
+// below-target give-back and at-target hold/reduce checks without claiming a new bike measurement.
+// Historical coverage counts and the original episodes: docs/charge-auto.md, “Superseded”.
+// Three assertions from #181 are deliberately reversed here: one degree below the target while
+// falling or drifting up now RAISES; at the target while cooling now HOLDS.
 const exercisedByEpisode: number[] = [];
 
-const coolingAt53 = decideOnRing(COOLING_EPISODE, COOLING_AT_53_MS, 60);
-exercisedByEpisode.push(coolingAt53.reason);
-if (coolingAt53.kind !== "command" || coolingAt53.amps <= 60) {
+const coolingBelowTarget = decideOnRing(COOLING_EPISODE, COOLING_AT_53_MS, 60);
+exercisedByEpisode.push(coolingBelowTarget.reason);
+if (coolingBelowTarget.kind !== "command" || coolingBelowTarget.amps <= 60) {
   failures.push(
-    `§10 the pack read 53 °C while FALLING (13:51 on 2026-08-08, on its way to 50) — a degree below the ` +
+    `§10 the translated pack reads ${TARGET_C - 1} °C while FALLING — a degree below the ` +
       `setpoint and cooling, so the current must go UP. The old single ceiling throttled this four ticks ` +
-      `running and #181 held it; both are superseded. Got ${JSON.stringify(coolingAt53)}`
+      `running and #181 held it; both are superseded. Got ${JSON.stringify(coolingBelowTarget)}`
   );
 }
 
-// ⚠️ THE HOLD AT THE SETPOINT — Daniel's headline ask, and the one that was unreachable. `bounded` is
-// strictly positive by construction, so feeding it into a headroom already clamped to ≤ 0 stepped a
-// perfectly still pack down every tick: NEAR_CEILING fired 0 times in 6 770 grid ticks before the
-// fix and 417 after. All three states are asserted, because the middle one is what "hold 54 in both
-// directions" means and the other two are what it must not break.
-const AT_54 = [
+// A bound alone must not lower at the target; a fitted rising slope must still lower there.
+// All three cases stay tied to TARGET_C so a limit change cannot leave this coverage behind.
+const AT_TARGET = [
   // ⚠️ 8.5 minutes past the newest sample, so the estimator is in the `bounded` branch — which is
   // the whole point: a bound is what a still pack produces, and it is not evidence of heating. The
   // three entries share one ring builder; what separates them is the tick they are read at.
   {
-    name: "sitting still at 54 (the reading has not moved — a bound, not evidence of heating)",
-    samples: rampTo(53, 54),
+    name: `sitting still at ${TARGET_C} (the reading has not moved — a bound, not evidence of heating)`,
+    samples: rampTo(TARGET_C - 1, TARGET_C),
     atMs: 660_000,
     hold: true,
   },
   // ⚠️ The MAJORITY case, and the one a fixture was missing: 387 of the 417 grid holds are on a
   // pack that is genuinely still rising. Read early, so the bound is LARGE (0.4 K/min) — the point
   // is that no bound, however big, lowers at the setpoint, because a bound is not a measurement.
-  { name: "still rising onto 54, on a large bound", samples: rampTo(53, 54), atMs: 300_000, hold: true },
-  { name: "falling onto 54", samples: rampTo(57, 54), atMs: 480_000, hold: true },
-  { name: "rising onto 54", samples: rampTo(51, 54), atMs: 480_000, hold: false },
+  {
+    name: `still rising onto ${TARGET_C}, on a large bound`,
+    samples: rampTo(TARGET_C - 1, TARGET_C),
+    atMs: 300_000,
+    hold: true,
+  },
+  { name: `falling onto ${TARGET_C}`, samples: rampTo(TARGET_C + 3, TARGET_C), atMs: 480_000, hold: true },
+  { name: `rising onto ${TARGET_C}`, samples: rampTo(TARGET_C - 3, TARGET_C), atMs: 480_000, hold: false },
 ];
-for (const state of AT_54) {
+for (const state of AT_TARGET) {
   const decision = decideOnRing(state.samples, state.atMs, 60);
   exercisedByEpisode.push(decision.reason);
   const held = decision.kind === "hold";
@@ -662,38 +680,36 @@ for (const state of AT_54) {
     failures.push(`§10 a pack ${state.name} must be reduced, not raised: got ${JSON.stringify(decision)}`);
   }
 }
-// ⚠️ And on the REAL episode, at a tick where the ring's newest reading really is 54: the window
-// still remembers the climb to 55, so the fitted slope is positive and the rule reduces. There is
-// no tick in any logged episode we hold where the reading is 54 AND the fitted slope is ≤ 0 — that
-// state is asserted synthetically above and the honest statement is that the bike has not shown it.
-const realAt54 = decideOnRing(COOLING_EPISODE, 900_000, 60);
-if (realAt54.kind !== "command" || realAt54.amps >= 60) {
+// The translated episode still remembers a climb past the target: the fitted slope is
+// positive even though the newest sample has returned to the target.
+const risingAtTarget = decideOnRing(COOLING_EPISODE, 900_000, 60);
+if (risingAtTarget.kind !== "command" || risingAtTarget.amps >= 60) {
   failures.push(
-    `§10 on 2026-08-08 at a reading of 54 with the window still holding the climb to 55, the fitted slope is ` +
-      `positive and the current must come down: got ${JSON.stringify(realAt54)}`
+    `§10 at a translated reading of ${TARGET_C} with the window still holding the climb past it, the fitted slope is ` +
+      `positive and the current must come down: got ${JSON.stringify(risingAtTarget)}`
   );
 }
-// ⚠️ The pack a degree below the setpoint, drifting slowly UP (+0.037 K/min on real logged data).
-// #181 forbade raising here on the grounds that 53 can be a true 53.99; the setpoint rule raises,
-// because 53.99 is still below 54 and the cliff is a further degree away. This is the fixture that
-// would go red if the no-raise tier were quietly reinstated.
-const driftingAt53 = decideOnRing(DRIFTING_EPISODE, DRIFTING_AT_53_MS, 60);
-exercisedByEpisode.push(driftingAt53.reason);
-if (driftingAt53.kind !== "command" || driftingAt53.amps <= 60) {
+// The recorded slow drift (+0.037 K/min), translated to one degree below the target,
+// must still permit a raise. Reinstating a no-raise tier here would fail this check.
+const driftingBelowTarget = decideOnRing(DRIFTING_EPISODE, DRIFTING_AT_53_MS, 60);
+exercisedByEpisode.push(driftingBelowTarget.reason);
+if (driftingBelowTarget.kind !== "command" || driftingBelowTarget.amps <= 60) {
   failures.push(
-    `§10 a pack reading 53 °C and drifting slowly UP (2026-09-07 15:26, +0.037 K/min) is a degree below the ` +
-      `setpoint and must be given current, not held. Got ${JSON.stringify(driftingAt53)}`
+    `§10 a translated pack reading ${TARGET_C - 1} °C and drifting slowly UP (+0.037 K/min) is a degree below the ` +
+      `setpoint and must be given current, not held. Got ${JSON.stringify(driftingBelowTarget)}`
   );
 }
 
-// The setpoint rule must not become a raise-only rule: a pack at 53 climbing fast still steps down,
-// because at that rate it is past 54 well inside one reaction time.
-const risingAt53 = decideOnRing(climbing(48, 53), 700_000, 60);
-if (risingAt53.kind !== "command" || risingAt53.amps >= 60) {
-  failures.push(`§10 a pack at 53 °C climbing fast must still be reduced, got ${JSON.stringify(risingAt53)}`);
+// A pack one degree below the target but climbing fast still steps down: it is predicted
+// to pass the target inside one reaction time.
+const risingBelowTarget = decideOnRing(climbing(TARGET_C - 6, TARGET_C - 1), 700_000, 60);
+if (risingBelowTarget.kind !== "command" || risingBelowTarget.amps >= 60) {
+  failures.push(
+    `§10 a pack at ${TARGET_C - 1} °C climbing fast must still be reduced, got ${JSON.stringify(risingBelowTarget)}`
+  );
 }
 
-// ⚠️ NEAR_CEILING is produced only by the real-episode fixtures — the plant never reaches it — so
+// ⚠️ NEAR_CEILING is produced by the translated-episode fixtures — the plant never reaches it — so
 // it is asserted here rather than in §6, which runs before them. A reason nothing emits is a reason
 // nobody will ever see on the dash.
 if (!exercisedByEpisode.includes(CHARGE_AUTO_REASON.NEAR_CEILING)) {
@@ -711,25 +727,18 @@ if (!exercisedByEpisode.includes(CHARGE_AUTO_REASON.NEAR_CEILING)) {
 // ⚠️ The SET, not just the count: naming which plants cross says whether a change added new ones
 // or merely moved the boundary, which are different findings and only one of them is a regression.
 //
-// ⚠️ RE-DERIVED twice, 24 → 16 (#186) → 15 (#276), each a STRICT SUBSET. Both times two changes
-// moved it in opposite directions, so neither number reads as "that half was free": the two
-// sections of docs/charge-auto.md they name carry the tables.
+// Re-derived for 57/58 °C on the unchanged grid: 8 crossings, down from 15 at the earlier
+// limits. The thresholds differ, so this is not a same-limit safety comparison.
+// Historical 24 → 16 → 15 results and their provenance remain in docs/charge-auto.md.
 const EXPECTED_CROSSINGS = [
-  "44/39/0.0044",
-  "48/30/0.0044",
-  "48/35/0.0044",
   "48/39/0.0044",
-  "51/25/0.0044",
   "51/30/0.0044",
   "51/35/0.0044",
   "51/39/0.0044",
-  "51/39/0.0089",
-  "54/18/0.0044",
   "54/25/0.0044",
   "54/30/0.0044",
   "54/35/0.0044",
   "54/39/0.0044",
-  "54/39/0.0089",
 ];
 const crossed: string[] = [];
 for (const arrivalC of CROSSING_GRID.arrivals) {
@@ -855,7 +864,7 @@ const crossings = crossed.length;
 const atTheRatchet = decideOnRing(SEPTEMBER_9_EPISODE, SEPTEMBER_9_RATCHET_MS, 70);
 if (atTheRatchet.kind === "command" && atTheRatchet.amps < 70) {
   failures.push(
-    `§13 at 16:03:08 on 2026-09-09 the pack read 50 °C and had not moved a whole degree for 7.7 minutes, and the ` +
+    `§13 the translated still-pack episode at ${TARGET_C - 4} °C had not moved for 7.7 minutes, and the ` +
       `rule reduced the current to ${atTheRatchet.amps} A — that is the ratchet #186 is about, six ticks of which ` +
       `took 70 A to 40 A while the pack sat at 50-51`
   );
@@ -863,7 +872,7 @@ if (atTheRatchet.kind === "command" && atTheRatchet.amps < 70) {
 const atFortyFive = decideOnRing(SEPTEMBER_9_EPISODE, SEPTEMBER_9_AT_45A_MS, 45);
 if (atFortyFive.kind !== "command" || atFortyFive.amps <= 45) {
   failures.push(
-    `§13 Daniel found the pack at 51 °C with 45 A commanded and the controller declining to climb back. Three ` +
+    `§13 the translated pack reads ${TARGET_C - 3} °C with 45 A commanded. Three ` +
       `degrees below the setpoint it must give current back: got ${JSON.stringify(atFortyFive)}`
   );
 }
@@ -918,7 +927,7 @@ if (blindNoSamples.kind !== "command" || 70 - blindNoSamples.amps !== MAX_STEP_A
 // satisfiable by a rule that vetoes EVERYTHING, which is why §18 pins the count.
 /** HEALTHY's ceiling, named so the "was it lowering" test reads the same number the rule stepped from. */
 const PROPERTY_CEILING_A = 75;
-const PROPERTY_TEMPERATURES = [44, 47, 49, 50, 51, 52, 53, 54, 55, 56];
+const PROPERTY_TEMPERATURES = [-10, -7, -5, -4, -3, -2, -1, 0, 1, 2].map(offset => TARGET_C + offset);
 const PROPERTY_SOCS = [30, 55, 70, 79, 80, 84, 87, 88, 92, 99];
 let propertyCases = 0;
 let propertyVetoes = 0;
@@ -981,15 +990,15 @@ if (propertyVetoes === 0) {
   );
 }
 
-// ── §16 the 2026-09-13 stop, tick by tick, on its own logged rings ─────────
+// ── §16 the 2026-09-13 shape, translated to the current target ────────────
 //
-// ⚠️ OPEN-LOOP, and with the commanded current the controller actually held. Replayed with null
+// ⚠️ SYNTHETIC OPEN-LOOP: translated temperatures and the original commanded currents. Replayed with null
 // instead, every raise clamps at the ceiling and `stepTo` returns a hold — which makes a rule that
 // RAISES look like one that holds, and is how #201's first two plans reported the wrong thing.
 for (const tick of SEPTEMBER_13_TICKS) {
   const input: ChargeAutoInput = {
     ...HEALTHY,
-    packTemperatureC: tick.reading,
+    packTemperatureC: tick.reading + TARGET_SHIFT_C,
     ceilingAmps: 80,
     commandedAmps: tick.commandedAmps,
     samples: SEPTEMBER_13_EPISODE,
@@ -1009,7 +1018,7 @@ for (const tick of SEPTEMBER_13_TICKS) {
   }
   if (withVeto.kind !== "hold" || withVeto.reason !== CHARGE_AUTO_REASON.TAPERING) {
     failures.push(
-      `§16 at ${tick.clock} (reading ${tick.reading}, ${tick.soc} % SOC, asking ${requestedAmpsAt(tick.atMs)} A) the ` +
+      `§16 at ${tick.clock} (translated reading ${tick.reading + TARGET_SHIFT_C}, ${tick.soc} % SOC, asking ${requestedAmpsAt(tick.atMs)} A) the ` +
         `pack's own taper takes the current away before ${TARGET_C} °C, so the step down must be suppressed. ` +
         `Got ${JSON.stringify(withVeto)}`
     );
@@ -1019,7 +1028,7 @@ for (const tick of SEPTEMBER_13_TICKS) {
 // veto must be invisible. A veto that fires here would be suppressing nothing and saying so.
 const beforeTheThrottle: ChargeAutoInput = {
   ...HEALTHY,
-  packTemperatureC: 47,
+  packTemperatureC: 47 + TARGET_SHIFT_C,
   ceilingAmps: 80,
   commandedAmps: null,
   samples: SEPTEMBER_13_EPISODE,
@@ -1180,9 +1189,9 @@ for (const taper of [false, true]) {
   }
 }
 
-/** Measured over TAPER_GRID with no taper. Pinned, so "veto everything" cannot pass §15 quietly. */
-const EXPECTED_UNTAPERED_VETOES = 150;
-/** ⚠️ The cost of suppressing a step for a taper that never comes. Measured 1.6 min, bounded here. */
+/** Measured at 57/58 °C over TAPER_GRID without taper; keeps §15 from passing vacuously. */
+const EXPECTED_UNTAPERED_VETOES = 193;
+/** The cost of suppressing a step for a taper that never comes: 0.8 min at 57/58 °C, bounded here. */
 const VETO_TIME_COST_BOUND_MIN = 2;
 /**
  * How many of the 100 tapered plants must come out FASTER, or the veto is paying its cost for
@@ -1259,12 +1268,12 @@ if (vetoesOnPinnedReplays !== 0) {
   );
 }
 
-/** Measured over CROSSING_GRID. Pinned so §11's golden 16 cannot quietly stop being about this rule. */
+/** At 57/58 °C on CROSSING_GRID, the veto fires 49 times across 12 plants. */
 // ⚠️ RE-DERIVED for #276: 33 on 15 → 20 on 8. The veto declines on a `not-rising` rate exactly as
 // it declined on a `bounded` one, and the plants it used to fire on now reach the taper band at a
 // current the pace held higher, so fewer ticks are lowering ones for it to suppress.
-const EXPECTED_FROZEN_GRID_VETOES = 20;
-const EXPECTED_FROZEN_GRID_PLANTS = 8;
+const EXPECTED_FROZEN_GRID_VETOES = 49;
+const EXPECTED_FROZEN_GRID_PLANTS = 12;
 let frozenGridVetoes = 0;
 let frozenGridPlants = 0;
 /** §21's count, tallied here so it is measured over the very same runs. */
@@ -1291,8 +1300,8 @@ for (const arrivalC of CROSSING_GRID.arrivals) {
 if (frozenGridVetoes !== EXPECTED_FROZEN_GRID_VETOES || frozenGridPlants !== EXPECTED_FROZEN_GRID_PLANTS) {
   failures.push(
     `§18 the veto fires ${frozenGridVetoes} time(s) on ${frozenGridPlants} of §11's frozen plants, not the pinned ` +
-      `${EXPECTED_FROZEN_GRID_VETOES} on ${EXPECTED_FROZEN_GRID_PLANTS}. §11's golden 16 is measured WITH the veto ` +
-      `reaching the grid, so a change to this count changes what that 16 means`
+      `${EXPECTED_FROZEN_GRID_VETOES} on ${EXPECTED_FROZEN_GRID_PLANTS}. §11's crossing set is measured WITH the veto ` +
+      `reaching the grid, so a change to this count changes what that set means`
   );
 }
 
@@ -1330,9 +1339,9 @@ function settleBatches(): Promise<void> {
   record("charge_manager_state", 0);
   await settleBatches();
   // ⚠️ Pinned under TARGET_C on purpose — the boundary for an emptied ring is the SETPOINT, not
-  // the cliff. `decideChargeCurrent` returns HARD_CEILING at or above CLIFF_C (55) before the
-  // unknown-rate arm is reached at all, and that arm then answers NO_HISTORY below TARGET_C (54)
-  // and BLIND_DESCENT at or above it. So a pack arriving at 54 after a hot run — exactly the case
+  // the cliff. `decideChargeCurrent` returns HARD_CEILING at or above CLIFF_C (58) before the
+  // unknown-rate arm is reached at all, and that arm then answers NO_HISTORY below TARGET_C (57)
+  // and BLIND_DESCENT at or above it. So a pack arriving at 57 after a hot run — exactly the case
   // this controller exists for — would make the entering-edge assertion below assert something
   // the fixture does not guarantee. 40 °C is a plain warm pack, well clear of both.
   record("batt_temp_hi", 40);
@@ -1391,8 +1400,8 @@ function settleBatches(): Promise<void> {
 
 // ── §20 ⚠️ #276 ON ITS OWN LOGGED SESSIONS, AND WHAT THE FIX DOES NOT DO ──
 //
-// Both sessions of 2026-09-18, `batt_temp_hi` exactly as logged, against the 80 A the station
-// advertised all day. ⚠️ OPEN-LOOP like §13 and §16: what the rule DECIDES seeing this history,
+// Both 2026-09-18 shapes translated to the current target, with the original 80 A ceiling.
+// ⚠️ SYNTHETIC OPEN-LOOP like §13 and §16: what the rule DECIDES seeing this history,
 // never what would have happened — a different current changes the trajectory and the log cannot
 // say how. §11 is the closed-loop half.
 //
@@ -1421,7 +1430,7 @@ function settleBatches(): Promise<void> {
   const bike = SEPTEMBER_18_TICKS.map(tick => tick.commanded);
   if (commanded.join(",") !== bike.join(",")) {
     failures.push(
-      `§20 replayed over session B's own rings the rule commands ${commanded.join(",")}, where the bike commanded ` +
+      `§20 replayed over session B's translated rings the rule commands ${commanded.join(",")}, where the bike commanded ` +
         `${bike.join(",")}. The descent is deliberately untouched — a pace on lowerings crosses ` +
         `${CLIFF_C} °C on twice as many frozen plants — so a change here is a change to the half #276 did not ask for`
     );
@@ -1437,7 +1446,7 @@ for (const tick of SEPTEMBER_18_STALL_TICKS) {
   const decision = decideOnRing(SEPTEMBER_18_STALL, tick.atMs, MIN_COMMAND_A, { ceilingAmps: 80 });
   if (decision.kind !== "hold") {
     failures.push(
-      `§20 at ${tick.clock} the pack read 53 at the floor with less than a reaction time of proven stillness ` +
+      `§20 at translated ${tick.clock} the pack reads ${TARGET_C - 1} at the floor with less than a reaction time of proven stillness ` +
         `beyond the sensor's own half-degree, so the rule must not raise yet: got ${JSON.stringify(decision)}`
     );
   }
@@ -1453,25 +1462,25 @@ for (const tick of SEPTEMBER_18_STALL_TICKS) {
 // second is red there too (35 A). An earlier pair asserted `≥ 50` and `≤ 40`, which main passes
 // at both ends — an assertion that cannot fail, caught in review.
 {
-  const settledBelow = giveBackFromTheFloor(51, 30);
+  const settledBelow = giveBackFromTheFloor(TARGET_C - 3, 30);
   if (settledBelow > 70) {
     failures.push(
-      `§20 a pack sitting still at a reading of 51 °C at the ${MIN_COMMAND_A} A floor reached ${settledBelow} A in ` +
+      `§20 a pack sitting still at a reading of ${TARGET_C - 3} °C at the ${MIN_COMMAND_A} A floor reached ${settledBelow} A in ` +
         `30 minutes — the give-back is supposed to be paid for by proven stillness, not to run to the ceiling on a ` +
         `bound that never decays`
     );
   }
-  const atTheLastDegree = giveBackFromTheFloor(53, 30);
+  const atTheLastDegree = giveBackFromTheFloor(TARGET_C - 1, 30);
   if (atTheLastDegree < 38) {
     failures.push(
-      `§20 a pack sitting still at a reading of 53 °C at the ${MIN_COMMAND_A} A floor reached only ` +
+      `§20 a pack sitting still at a reading of ${TARGET_C - 1} °C at the ${MIN_COMMAND_A} A floor reached only ` +
         `${atTheLastDegree} A in 30 minutes — #276 is that it cannot leave the floor there at all, and 34.7 A is ` +
-        `what held that reading on 2026-09-18 while 54.6 A held 54 °C`
+        `what held the original recorded shape at the earlier target`
     );
   }
   if (atTheLastDegree > 45) {
     failures.push(
-      `§20 a pack reading 53 °C reached ${atTheLastDegree} A in 30 minutes — that is the band where a true 53.9 ` +
+      `§20 a pack reading ${TARGET_C - 1} °C reached ${atTheLastDegree} A in 30 minutes — that is the band where a true ${TARGET_C - 0.1} ` +
         `creeps past the cliff unseen, so the give-back must stay cautious there`
     );
   }
@@ -1555,8 +1564,8 @@ for (const probe of [
   }
 }
 
-/** Measured over CROSSING_GRID. Pinned, so "hold every raise" cannot pass §21 quietly. */
-const EXPECTED_GRID_PACE_HOLDS = 1018;
+/** Measured at 57/58 °C over CROSSING_GRID; keeps "hold every raise" from passing §21. */
+const EXPECTED_GRID_PACE_HOLDS = 743;
 // ⚠️ Counted off §18's walk of the SAME 150 plants rather than a third sweep of its own. Three
 // pinned numbers — §11's crossing set, §18's veto count and this — are only comparable while all
 // three are measured over one set of runs, which §18's comment asserts and a third loop with its
@@ -1585,19 +1594,19 @@ console.log(
     `stuck at the floor can do; the floor stays above the ${breakEven.toFixed(1)} A break-even; the step varies ` +
     `with the error down to ${finestStep} A unclamped and reverses at worst ${worstReversals} times against the ` +
     `5 A ratchet's ${SHIPPED_WORST_REVERSALS}; every branch is exercised, every reason code is inside bounds.js ` +
-    `and has wording, and taking the controller back is one tap; against real logged episodes a pack at 54 °C ` +
-    `holds when it is not heating and is reduced when it is, and one at 53 °C is given current back; the ` +
+    `and has wording, and taking the controller back is one tap; against translated synthetic episodes a pack at ${TARGET_C} °C ` +
+    `holds when it is not heating and is reduced when it is, and one at ${TARGET_C - 1} °C is given current back; the ` +
     `controller does not stand down on the echo of its own command through the real write runner, and does on a ` +
-    `setpoint that is not ours; on 2026-09-09's own readings it neither throttles at 50-51 °C nor refuses to ` +
+    `setpoint that is not ours; on the translated 2026-09-09 shapes it neither over-throttles nor refuses to ` +
     `climb from 45 A; the session-ahead veto turns a step down into a hold and does nothing else across ` +
     `${propertyCases} generated inputs — never at or above ${TARGET_C} °C, never a raise, never a step — suppresses ` +
-    `the 2026-09-13 over-throttle on its own logged rings, reads the SOC rate as a lower bound and declines above ` +
+    `the over-throttle on translated 2026-09-13 rings, reads the SOC rate as a lower bound and declines above ` +
     `the ${TAPER_KNEE_SOC} % knee, fires on ${untaperedVetoes} of ${untaperedTicks} untapered grid ticks for at ` +
     `worst ${worstVetoCostMin.toFixed(1)} min, brings ${taperedPlantsSaved} of the tapered plants home faster with ` +
     `no new crossing, never once on the replays §3, §4 and §6 pin their numbers over and ${frozenGridVetoes} times on ` +
     `${frozenGridPlants} of §11's frozen plants, which its golden count is measured with; and ${crossings} of ` +
     `${CROSSING_GRID.arrivals.length * CROSSING_GRID.ambients.length * CROSSING_GRID.coolings.length} frozen-grid ` +
-    `plants cross the cliff, a strict subset of the 24 the rule this replaces crossed; and a session edge re-decides the sentence rather than carrying the last session's over it — NOT_DC on the way out, NO_HISTORY on the way back in, the signal agreeing with state() both times, and nothing commanded`
+    `plants cross the configured cliff; and a session edge re-decides the sentence rather than carrying the last session's over it — NOT_DC on the way out, NO_HISTORY on the way back in, the signal agreeing with state() both times, and nothing commanded`
 );
 
 /** A whole-degree ramp over ten minutes, sampled when the integer changes, as the bike delivers it. */
@@ -1795,4 +1804,9 @@ function giveBackFromTheFloor(reading: number, minutes: number): number {
     }
   }
   return commandedAmps;
+}
+
+/** Preserve a recorded slope at the current boundary without changing the archived fixture. */
+function atCurrentTarget(samples: TemperatureSample[]): TemperatureSample[] {
+  return samples.map(sample => ({ ...sample, celsius: sample.celsius + TARGET_SHIFT_C }));
 }

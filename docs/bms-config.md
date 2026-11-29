@@ -73,6 +73,8 @@ Relative to the bike maker's P32B calibration, Daniel moves regen points 7/8 fro
 
 **Status: to be flashed.** Keep this status until Daniel confirms both writing 17 and reading it back. [Download `17-bounded-clamp-33.bms`](../bms/17-bounded-clamp-33.bms), 223,920 bytes.
 
+The bike now runs a later configuration, written and read back on 2026-11-22, that reports at most **28 °C** until a **58 °C** true-high release, deliberately **3 K** above this bike's unchanged **55 °C** limp-temperature setting.
+
 ```text
 SHA-256  97c92f9578a6eab742b7a301bce12e22fdaa8ff4afdbd2666ff02da4b0062193
 ```
@@ -155,7 +157,7 @@ Verify behavior only at naturally encountered temperatures. Do not heat the pack
 - Read/save the bike's current configuration and compare it before the write; archive behavior is not byte-level identity.
 - After writing 17, read it back and compare every effective field, preserving the file and bus checks above. Only after Daniel confirms both steps, update the guide's [flash-status line](#flash-status).
 - Read back the separately recorded VCU undervoltage settings; do not treat the change record as a new device read.
-- **Only after Daniel confirms flashing 17:** update `CLAMP_FLOOR_C = 35` in `src/can/decode-bms.ts` and its comment to the selected floor; the floor warning uses that constant. Until then they describe the previous live variant. The current monitor's band above 35 and below 55 is a conservative subset for both bounded variants; temperature routing uses actual frame values, not a reconstructed floor.
+- The verified current configuration is monitored with `CLAMP_FLOOR_C = 28` and `LIMP_MODE_TEMP_C = 58` in `src/can/decode-bms.ts`. These bound the diagnostic band; temperature routing still uses actual frame values, not a reconstructed floor.
 
 ## Copy-paste prompt for your own agent
 

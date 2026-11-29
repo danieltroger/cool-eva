@@ -46,7 +46,7 @@ export function clampedStep(kelvin: number): number {
  * `REACTION_MIN / t` kelvin of deficit. Same bound the estimator's cap uses, so the blind branch
  * and the headline fix rest on one measurement rather than two guesses. No samples at all is the
  * one case with no bound to read, and it takes the largest step the rule allows — a pack reading
- * ≥ 54 with no history whatsoever is the least safe thing this branch ever sees.
+ * at or above the setpoint with no history whatsoever is the least safe thing this branch ever sees.
  *
  * ⚠️ It SATURATES: this branch only runs while the span is under RATE_MIN_SPAN_MS, and the silence
  * cannot exceed the span, so for short silences the deficit exceeds the cap and the step is simply
