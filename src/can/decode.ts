@@ -25,6 +25,7 @@ import { CHARGE_SETPOINT_CAN_ID, decodeChargeSetpointFrame } from "./charge-setp
 import { decodeChargeSocLimitFrame } from "./charge-soc-limit.ts";
 import { CHARGE_MANAGER_CAN_IDS, decodeChargeManagerFrame } from "./charge-manager.ts";
 import { CONSUMPTION_CAN_ID, decodeConsumptionFrame } from "./consumption.ts";
+import { decodeCruiseFrame } from "./cruise.ts";
 import { BMS_STREAM_IDS, decodeBmsFrame } from "./decode-bms.ts";
 import {
   DRIVE_TORQUE_CAN_ID,
@@ -107,12 +108,10 @@ export function decodeFrame(id: number, data: Buffer): DecodedValue[] {
     case PSU_CAN_ID:
       return decodePsuFrame(data);
 
-    // The rider's own charge-current limit off the dash, and the SOC charge limit beside it. Both
-    // are EVENTS, not streams — see charge-setpoint.ts, which is mostly about what that costs.
-    // Two decoders because they are two opcodes with different layouts on one command id; 0x121
-    // is 269 frames in the whole capture archive, so the second call costs nothing measurable.
+    // Charge limits and cruise acknowledgements share this event channel. Each
+    // decoder gates its own opcodes; silence between events is expected.
     case CHARGE_SETPOINT_CAN_ID:
-      return [...decodeChargeSetpointFrame(data), ...decodeChargeSocLimitFrame(data)];
+      return [...decodeChargeSetpointFrame(data), ...decodeChargeSocLimitFrame(data), ...decodeCruiseFrame(data)];
 
     case VCU_FLAGS_CAN_ID:
       return decodeVcuFlagsFrame(data);
@@ -442,9 +441,11 @@ export function decodeFrame(id: number, data: Buffer): DecodedValue[] {
         // needs a 3-second hold. It does not: both presses were under one second and
         // both armed cruise. This is NOT a side-effect-free button.
         { key: "btn_cruise_enable", value: bit(buttons, 1) },
-        // bit 2, cruise SET SPEED. ✅ CONFIRMED by context: the identifying press is
-        // 2026-08-04 18:04:45.055, held 1.794 s — 2.8 s after cruise was armed, at a
-        // steady 87.6 km/h, after which speed held 89-91 km/h for the remaining 45 s.
+        // bit 2, cruise SET SPEED. ✅ CONFIRMED: held at all 205 adjustment requests.
+        // Of 43 captured set replies, 37 follow ON/OFF arming and six follow SET.
+        // The identifying 1.794 s SET hold produced adjustments to 93 and 94 km/h;
+        // arming had already captured 92 km/h.
+        // See docs/can-0x121-cruise.md and docs/can-decode-findings.md.
         //
         // ⚠️ "Exactly once in 1.1 M frames" was the 14-capture corpus. The whole archive
         // has 78 presses, median 1.198 s, 38 of them over 1.2 s — so a long press is this
@@ -493,11 +494,11 @@ export function decodeFrame(id: number, data: Buffer): DecodedValue[] {
 // The seven IDs behind named constants were added 2026-08-16; the constants come from the same
 // modules as their decoders so the two cannot drift apart by a typo.
 
-// 0x121 is the one entry that is NOT periodic — it fires only when the rider moves the
-// charge-current dial, 298 frames in the entire 16 GB archive, so it costs nothing to filter
-// in. ⚠️ It also cannot be found by watching for a while, which is why it sat unfiltered for
-// so long: you have to be changing the current while capturing. 0x120, its truncated request
-// twin, stays out — no ceiling, and it is the id this project transmits the RTC sync on.
+// 0x121 is not periodic: it carries charge-setting changes and cruise acknowledgements.
+// The older 16 GB archive had 298 frames, so it costs little to filter in. Waiting parked
+// missed these events; capture while changing the current or setting cruise instead.
+// 0x120, its request twin, stays out — no ceiling, and it is the id this project transmits
+// the RTC sync on. See docs/can-0x121-cruise.md for the cruise events.
 //
 // ⚠️ 0x400 WAS the one entry that costs something, and since 2026-09-14 it is one of two:
 // 0x101 joined at the same 100 Hz. It is the highest-frame-rate ID on this bus, ~100 RX

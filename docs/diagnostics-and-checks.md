@@ -678,7 +678,7 @@ The malformed frames in §D are the ones worth having regardless of provenance: 
 
 - **140 ms** — the median handlebar press across 14 candump captures.
 - **120–260 ms** — the MODE buttons and `btn_set_back`, confirmed 2026-08-19 by instructed presses, 8/8 each, as clean momentary 0→1→0 pulses.
-- **1794 ms** — the identifying `btn_cruise_set` press (2026-08-04 18:04:45.055), held while cruise took the speed. A press this long must never pair with the one after it into a double click. ⚠️ It is no longer "the only one in the corpus": the whole archive has 78 presses of that button with a median of 1.198 s.
+- **1794 ms** — the identifying `btn_cruise_set` press (2026-08-04 18:04:45.055), held during the 93 and 94 km/h adjustments after ON/OFF had captured 92 km/h. Across the larger sample, 37/43 set replies follow ON/OFF arming and 6/43 follow SET; see [the acknowledgement evidence](can-0x121-cruise.md). A press this long must never pair with the one after it into a double click. ⚠️ It is no longer "the only one in the corpus": the whole archive has 78 presses of that button with a median of 1.198 s.
 
 A "sample" there is one WebSocket message, carrying the SERVER's timestamp — not the phone's — so every `at` is the Pi's clock. That means a stalled link is representable, and is tested: a stall is simply a gap with no samples in it.
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { SIGNALS } from "../src/can/registry.ts";
 import { evaluateOnPage, gotoPage, waitOnPage, type HeadlessPage } from "./headless-page.ts";
 import { FRAME, openPreview } from "./riding-preview-page.ts";
 import { checkServiceParameterBrowser } from "./service-parameter-browser.ts";
@@ -80,7 +81,7 @@ export async function assertServiceLayout(page: HeadlessPage) {
 export async function assertAllContent(page: HeadlessPage) {
   await waitOnPage(
     page,
-    "document.querySelectorAll('.all-signals [data-signal]').length===528",
+    `document.querySelectorAll('.all-signals [data-signal]').length===${SIGNALS.length}`,
     "complete registry in Service"
   );
   assert.equal(await evaluateOnPage(page, "document.querySelector('.all-signals').open"), true);
