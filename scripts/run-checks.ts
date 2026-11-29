@@ -124,12 +124,12 @@ const CHECKS: SelfCheck[] = [
   {
     script: "scripts/check-ble-browser.ts",
     covers:
-      "real hosted dashboard startup despite a never-settling getDevices API, explicit device selection, authenticated live telemetry and automatic same-page reconnect without reopening the chooser",
+      "real hosted restore with a stalled connect, the actual Connect action repicking the same device, authenticated telemetry and automatic same-page recovery",
   },
   {
     script: "scripts/check-ble-client.ts",
     covers:
-      "the actual browser/server link: normalized CSPRNG keys, production HELLO replay, advisory recovery without re-entering the key, same-radio service restart and fresh read/write chains, authenticated download liveness and request inactivity cleanup without POST replay",
+      "the actual browser/server link: keys, HELLO replay, advisory/restart recovery, fresh chains, authenticated downloads, request inactivity without POST replay, and remembered-device restoration with a 15 s cutoff",
   },
   {
     script: "scripts/check-ble-gatt.ts",

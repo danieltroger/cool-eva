@@ -2,7 +2,7 @@
 
 The reported symptom was a previously working hosted dashboard that appeared to reset when **Connect** was pressed. No phone or bike was available for reproduction. The cause remains unconfirmed. The leading suspect is the automatic device reuse added in #394, with **low confidence as the cause of that particular report**. It adds a route to a cached selection that repeated Connect presses cannot replace, but no source establishes that Bluefy returned an unusable device here.
 
-The change restores explicit selection after a reload. Open **More → Settings → Connections**, tap **Connect this phone**, choose the bike, and the header should become **live** after authentication and the first telemetry message. The saved key and automatic reconnect within the open page are retained. Reopening the page costs one selection again on both Bluefy and Android Chrome. No bike update is needed for this page-only rollback.
+The rollback in #403 restored explicit selection after a reload. The bounded restoration below brings automatic reconnect back while keeping **More → Settings → Connections → Connect this phone** as the way to open the list. Neither change requires a bike update.
 
 ## History and version skew
 
@@ -28,7 +28,7 @@ The harmful case is a lookup that returns **exactly one remembered device that c
 
 In that case, Settings alternates between **Connecting…** and a link-loss message while the header alternates between connecting and offline. The distinguishing observation is whether Bluefy's device list appeared when **Connect this phone** was pressed: this remembered-device loop never opens it. If the list appeared, #394 does not explain that attempt.
 
-`scripts/check-ble-browser.ts` installs a synthetic browser whose device lookup never settles and runs the real `store.connect()`, client handshake, server, stream and timers. It checks the rollback's contract: opening the page must not call that lookup, explicit selection must authenticate and receive telemetry, and reconnect after a radio disconnect must not reopen the chooser. Restoring #394 fails the no-lookup assertion. The existing BLE client checks continue to cover a browser with no `getDevices()` method. These checks validate the rollback, not the cause on a phone.
+`scripts/check-ble-browser.ts` now runs the real store, Connect action and timers against a remembered device whose first connection never settles: choosing the same object must start fresh, reach live telemetry and retain same-page recovery. `scripts/check-ble-client.ts` verifies a successful restore without a chooser and the 15-second cutoff with a virtual clock. These checks prove the page logic, not a browser's radio behavior.
 
 ## Browser evidence and limits
 
@@ -45,4 +45,14 @@ Sources below were opened and read on 29 November 2026. Public reports describe 
 | Reconnect and user activation | The chooser runs directly from the tap. Reconnect within an open page uses the already selected device, as before #394. There is no claim that a remembered result after a full reload is equivalent on every browser. |
 | MTU and sizes | The page writes frames of at most 180 bytes. The server sends at most `min(MTU − 5, 512)` bytes per notification. These limits did not change in #394 or after `31d80dc`. Synthetic MTU checks cannot verify the phone's negotiated MTU or long-write behavior. |
 
-The rollback removes the remembered-device trap; the cause of the particular phone failure remains unconfirmed. If explicit selection still fails on a phone, record whether the chooser appeared and the exact Bluetooth status shown in Settings. That distinguishes selection, version mismatch, notification failure and a missing authenticated welcome without guessing from the header alone.
+The cause of the particular phone failure remains unconfirmed. If explicit selection fails, record whether the chooser appeared and the exact Bluetooth status shown in Settings. That distinguishes selection, version mismatch, notification failure and a missing authenticated welcome without guessing from the header alone.
+
+## Bounded restoration after a reload
+
+With a stored key, `getDevices()` and exactly one permitted device, the page allows one 15-second restoration window. Success keeps the connection; otherwise it disconnects and drops that selection for this load, returning to the existing **Not connected** line. Startup never waits for the lookup. No device identifier is stored and no browser grant is revoked.
+
+**Connect this phone** always opens the chooser. Any selection cancels restoration; an unfinished connection is disconnected and reset even when the chooser returns the same device object. Ordinary reconnect after a link drop still uses the selected device.
+
+Bluefy has provided `getDevices()` since [3.0.0](https://apps.apple.com/om/app/bluefy-web-ble-browser/id1492822055). Stock Chrome does not expose it by default: Blink marks [both discovery APIs experimental](https://chromium.googlesource.com/chromium/src/+/main/third_party/blink/renderer/platform/runtime_enabled_features.json5), and the [permissions backend is disabled by default](https://chromium.googlesource.com/chromium/src/+/main/content/public/common/content_features.cc). The iOS app's shim also lacks `getDevices()`. Both continue to require the initial selection.
+
+Bluefy's returned devices after relaunch, absent-device connection behavior and chooser behavior during a pending connection remain unverified. The automated checks above do not establish them; real-browser and phone checks are still needed. No advertisement watching, per-browser branch or new control is introduced.

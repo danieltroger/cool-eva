@@ -128,11 +128,13 @@ export async function createRig(options: RigOptions = {}) {
       /* The radio remains connected when the service alone restarts. */ subscribed = false;
     },
   };
+  const bluetooth = {
+    requestDevice: async () => device,
+    ...(options.getDevices ? { getDevices: async () => options.getDevices!(device) } : {}),
+  };
   const environment: Partial<BleEnvironment> = {
     ...clock,
-    bluetooth: () => ({
-      requestDevice: async () => device,
-    }),
+    bluetooth: () => bluetooth,
     secure: () => true,
     shell: () => undefined,
     storage: {
@@ -228,6 +230,7 @@ interface RigOptions {
   multiple?: boolean;
   session?: BleSession;
   holdNotifications?: boolean;
+  getDevices?: (device: BleDevice) => BleDevice[];
 }
 export const KEY = "0123456789abcdef".repeat(4);
 export const PHONE = "/org/bluez/hci0/dev_PHONE";

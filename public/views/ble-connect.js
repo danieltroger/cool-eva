@@ -5,9 +5,7 @@ import {
   BLE_MODE,
   bluetoothAvailable,
   chooseAndConnect,
-  deviceChosen,
   onBleStatus,
-  reconnect,
   rememberSecret,
   storedSecret,
 } from "../lib/ble-link.js";
@@ -121,13 +119,13 @@ export function BleSection() {
  * a connected rider can explicitly choose another Pi.
  * @param {() => void} [openMenu] how to get the field on screen, when it is not already
  */
-function connectNow(openMenu) {
+export function connectNow(openMenu) {
   if (storedSecret() === "") {
     askForSecret(openMenu);
     return;
   }
   secretWanted.val = false;
-  const attempt = deviceChosen() && bleStatus.val !== "connected" ? reconnect() : chooseAndConnect();
+  const attempt = chooseAndConnect();
   attempt.catch(error => {
     // The chooser being dismissed is a rider changing their mind, not a fault.
     if (/** @type {Error} */ (error).name === "NotFoundError") {
