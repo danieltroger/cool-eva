@@ -4,6 +4,7 @@ import { armed, refuseKeyRepeat } from "../lib/arming.js";
 import { serviceBusy, serviceCanWrite } from "../lib/service-client.js";
 import { actionOutcome, changeServiceAction, SERVICE_ACTIONS, serviceActionAvailable } from "../lib/service-actions.js";
 import { changeServiceLights, lightsOff, lightsOutcome } from "../lib/service-lights.js";
+import { KeepAwakeControl } from "./keep-awake.js";
 
 export function ServiceActions() {
   return details(
@@ -16,6 +17,7 @@ export function ServiceActions() {
     summary(span({ class: "service-title" }, "Service actions")),
     div(
       { class: "layout-accordion-body service-action-list" },
+      KeepAwakeControl(),
       div(
         { class: "layout-compact-stack" },
         span({ class: "label" }, "Lights"),
@@ -25,6 +27,7 @@ export function ServiceActions() {
           button(
             {
               class: "service-button service-write",
+              "data-service-lights": "",
               disabled: () => serviceBusy.val || !serviceCanWrite(),
               onkeydown: refuseKeyRepeat,
               onclick: () => void changeServiceLights(),

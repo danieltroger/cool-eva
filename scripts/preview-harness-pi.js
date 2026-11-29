@@ -49,6 +49,7 @@ function message(type, readings) {
     ...(type === "snapshot"
       ? {
           system: {
+            ...(keepAwake ? { keepAwake } : {}),
             settingsFault: SETTINGS.fault,
             can: {
               state: SETTINGS.readiness.can === "Receiving motorcycle traffic" ? "up" : "down",
@@ -60,6 +61,7 @@ function message(type, readings) {
   };
 }
 
+let keepAwake = null;
 const SETTINGS_VALUES = {
   coolantProbesEnabled: false,
   radiatorFanEnabled: true,
@@ -171,6 +173,17 @@ window.fetch = function previewFetch(input, init) {
   }
   if (path === "/status") {
     return json(STATUS);
+  }
+  if (path === "/keep-awake" && method === "POST") {
+    if (url.searchParams.get("action") === "stop") {
+      keepAwake = null;
+    } else {
+      if (!GATE.safe) {
+        return json({ ok: false, message: "Park with the key on first." }, 409);
+      }
+      keepAwake = { remainingMs: Number(url.searchParams.get("minutes") ?? 90) * 60_000 };
+    }
+    return json({ ok: true, message: "", ...(keepAwake ? { keepAwake } : {}) });
   }
   if (path === "/update-status") {
     if (new URLSearchParams(location.search).get("update") === "trial") {

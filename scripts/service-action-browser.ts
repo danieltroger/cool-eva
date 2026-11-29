@@ -28,7 +28,7 @@ export async function checkServiceActionBrowser(page: HeadlessPage) {
   assert.equal(await evaluateOnPage(page, "ridingPreview('lib/arming.js').armed.rawVal"), "");
   await evaluateOnPage(page, "document.querySelector('.service-actions').open=true");
   await evaluateOnPage(page, FRAME);
-  await confirmServiceButton(page, ".service-actions button:not([data-service-action])", "service:lights-off");
+  await confirmServiceButton(page, ".service-actions [data-service-lights]", "service:lights-off");
   assert.equal(await evaluateOnPage(page, "ridingPreview('lib/service-lights.js').lightsOff.rawVal"), true);
   assert.equal(
     await evaluateOnPage(page, "ridingPreview('lib/service-lights.js').lightsOutcome.rawVal.confirmed"),
@@ -39,7 +39,7 @@ export async function checkServiceActionBrowser(page: HeadlessPage) {
     "new URL(SERVICE_PARAMETER_REQUESTS.filter(request=>request.method==='POST'&&request.url.includes('action=parameters')).at(-1).url,'http://fixture.invalid').searchParams.getAll('w')"
   )) as string[];
   assert.equal(batch.length, 5, "The existing fixed lights action retains per-circuit CAS/readback.");
-  await confirmServiceButton(page, ".service-actions button:not([data-service-action])", "service:lights-restore");
+  await confirmServiceButton(page, ".service-actions [data-service-lights]", "service:lights-restore");
   assert.equal(await evaluateOnPage(page, "ridingPreview('lib/service-lights.js').lightsOff.rawVal"), false);
   assert.equal(
     await evaluateOnPage(
