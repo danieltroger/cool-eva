@@ -7,12 +7,25 @@ export async function checkBleBrowser(): Promise<void> {
   let rig: Rig | undefined;
   try {
     // Import after installing location: BLE_MODE is fixed when the page modules load.
-    const { createRig, KEY, until, within, settle } = await import("./ble-check-rig.ts");
+    const { createRig, KEY, until, settle } = await import("./ble-check-rig.ts");
     rig = await createRig();
     const radio = rig.environment.bluetooth?.();
     assert.ok(radio, "the synthetic radio must provide Web Bluetooth");
     let chooserCalls = 0;
     let lookupCalls = 0;
+    let rejectConnect: ((error: Error) => void) | undefined;
+    const connect = rig.device.gatt!.connect;
+    rig.device.gatt!.connect = () =>
+      rejectConnect
+        ? connect()
+        : new Promise((_resolve, reject) => {
+            rejectConnect = reject;
+          });
+    const disconnect = rig.device.gatt!.disconnect;
+    rig.device.gatt!.disconnect = () => {
+      rejectConnect?.(new Error("synthetic connection aborted"));
+      disconnect();
+    };
     const bluetooth = {
       requestDevice: (options: Parameters<WebBluetooth["requestDevice"]>[0]) => {
         chooserCalls++;
@@ -20,31 +33,33 @@ export async function checkBleBrowser(): Promise<void> {
       },
       getDevices: () => {
         lookupCalls++;
-        return new Promise<never>(() => undefined);
+        return Promise.resolve([rig!.device]);
       },
     };
     browser.setBluetooth(bluetooth);
     browser.stored.set("cool-eva.ble-secret", KEY);
     const link = await import("../public/lib/ble-link.js");
     const store = await import("../public/lib/store.js");
+    const { connectNow } = await import("../public/views/ble-connect.js");
+    let status = "";
+    link.onBleStatus(next => {
+      status = next;
+    });
     assert.equal(link.BLE_MODE, true, "the check must exercise hosted Bluetooth startup");
 
     store.connect();
-    await until(() => store.connection.val === "offline", "startup without waiting for a device lookup");
-    assert.equal(lookupCalls, 0, "opening the page must not start an optional device lookup");
+    await until(() => rejectConnect !== undefined && status === "connecting", "remembered connection started", 5_000);
+    assert.equal(lookupCalls, 1, "opening the page must try the remembered device once");
     assert.equal(chooserCalls, 0, "opening the page must leave selection to a tap");
 
-    await within(link.chooseAndConnect(), "the Connect action authenticates");
-    browser.documentListeners.get("visibilitychange")!();
-    await until(() => store.connection.val === "live", "live telemetry after explicit Connect");
-    assert.equal(chooserCalls, 1);
+    connectNow();
+    assert.equal(chooserCalls, 1, "Connect must reach requestDevice before awaiting anything");
+    await until(() => store.connection.val === "live", "live telemetry after repicking the same device", 5_000);
 
     rig.device.gatt!.disconnect();
     await settle();
-    browser.documentListeners.get("visibilitychange")!();
-    await until(() => store.connection.val === "live", "same-page recovery retains the selected device");
+    await until(() => store.connection.val === "live", "same-page recovery retains the selected device", 5_000);
     assert.equal(chooserCalls, 1, "a dropped link must reconnect without another chooser");
-    assert.equal(lookupCalls, 0, "same-page recovery must not depend on getDevices either");
     browser.windowListeners.get("pagehide")!();
     await settle();
     console.log("check-ble-browser: hosted startup, explicit Connect and same-page recovery passed");
@@ -59,8 +74,9 @@ export async function checkBleBrowser(): Promise<void> {
 
 function installBrowser() {
   const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  const intervals = new Set<ReturnType<typeof setInterval>>();
+  const timers = new Set<ReturnType<typeof setInterval>>();
   const realSetInterval = globalThis.setInterval;
+  const realSetTimeout = globalThis.setTimeout;
   const documentListeners = new Map<string, () => void>();
   const windowListeners = new Map<string, () => void>();
   const stored = new Map<string, string>();
@@ -83,7 +99,12 @@ function installBrowser() {
     },
     setInterval: (callback: () => void, milliseconds: number) => {
       const timer = realSetInterval(callback, milliseconds);
-      intervals.add(timer);
+      timers.add(timer);
+      return timer;
+    },
+    setTimeout: (callback: () => void, milliseconds: number) => {
+      const timer = realSetTimeout(callback, milliseconds);
+      timers.add(timer);
       return timer;
     },
   };
@@ -99,8 +120,8 @@ function installBrowser() {
       navigator.bluetooth = bluetooth;
     },
     restore: () => {
-      for (const timer of intervals) {
-        clearInterval(timer);
+      for (const timer of timers) {
+        clearTimeout(timer);
       }
       for (const [name, descriptor] of descriptors) {
         if (descriptor) {

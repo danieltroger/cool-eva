@@ -61,7 +61,7 @@ ble-server: phone authenticated, session started
 
 ### Next time
 
-The secret is remembered by that browser or app, so you only type it once. After the page is reloaded or reopened, use **Connect this phone** in **More → Settings → Connections** and pick the bike again. The chooser must open in response to a tap; automatic selection after a reload was removed following a [Bluefy connection regression](bluefy-connection.md).
+The secret stays saved. After a reload, a browser with `getDevices()` and exactly one permitted device tries to reconnect for up to 15 seconds, then returns to **Not connected** if it cannot. **Connect this phone** in **More → Settings → Connections** always asks the browser for the list, including while that attempt is pending. Opening the list during a pending connection is expected but remains unverified in Bluefy. Stock Chrome and the iOS app still require the initial selection; see the [browser support and verification limits](bluefy-connection.md#bounded-restoration-after-a-reload).
 
 If the link drops while the page is open, it reconnects on its own and the Bluetooth section says so. When you lock the phone or switch apps, the page lets go of the stream exactly as it does on wifi, and picks it back up when you return.
 

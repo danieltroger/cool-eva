@@ -6,7 +6,7 @@ import { ringFor } from "./ring.js";
 import { monotonicNow } from "./clock.js";
 import { observeAndPublish } from "./pack-resistance-live.js";
 import { POLL_MS, createConnection } from "./connection.js";
-import { BLE_MODE, openStream, abandonSilentSession } from "./ble-link.js";
+import { BLE_MODE, openStream, abandonSilentSession, restoreRememberedPi } from "./ble-link.js";
 
 /** @typedef {import("../../src/can/signals.ts").LiveValue} LiveValue */
 /** @typedef {import("../../src/ws.ts").DashboardMessage} DashboardMessage */
@@ -265,6 +265,9 @@ export function connect() {
   window.addEventListener("pagehide", () => link.pageHidden());
   setInterval(() => link.tick(), POLL_MS);
   link.start();
+  if (BLE_MODE) {
+    void restoreRememberedPi().catch(error => console.warn("ble: could not restore the remembered device", error));
+  }
 
   setInterval(() => {
     chartTick.val = chartTick.val + 1;

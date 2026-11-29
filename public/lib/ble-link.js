@@ -33,6 +33,7 @@ export function createBleLink(environment = {}) {
       return () => state.statusListeners.delete(listener);
     },
     chooseAndConnect: () => chooseDevice(state),
+    restoreRememberedPi: () => restoreRememberedDevice(state),
     deviceChosen: () => state.device !== null,
     reconnect: async () => {
       await ensureBleSession(state);
@@ -66,6 +67,7 @@ export const bluetoothAvailable = client.bluetoothAvailable;
 export const nativeShell = client.nativeShell;
 export const onBleStatus = client.onBleStatus;
 export const chooseAndConnect = client.chooseAndConnect;
+export const restoreRememberedPi = client.restoreRememberedPi;
 export const deviceChosen = client.deviceChosen;
 export const reconnect = client.reconnect;
 export const tunnelRequest = client.tunnelRequest;
@@ -88,16 +90,44 @@ async function chooseDevice(state) {
     throw new Error("This browser has no Web Bluetooth. On iPhone use the Cool Eva app or Bluefy; on Android, Chrome.");
   }
   const device = await bluetooth.requestDevice({ filters: [{ services: [SERVICE_UUID] }] });
-  if (state.device !== device) {
+  state.restoring = null;
+  if (!state.session || state.device !== device) {
+    state.device?.gatt?.disconnect();
     linkLost(state, "another Pi selected");
-    state.device = device;
-    device.addEventListener("gattserverdisconnected", () => {
-      if (state.device === device) {
-        linkLost(state, "the radio link dropped");
-      }
-    });
   }
+  adoptDevice(state, device);
   await ensureBleSession(state);
+}
+
+/** @param {BleState} state */
+async function restoreRememberedDevice(state) {
+  const bluetooth = state.environment.bluetooth();
+  if (state.device || !storedBleSecret(state) || typeof bluetooth?.getDevices !== "function") return;
+  const permitted = await bluetooth.getDevices();
+  if (permitted.length !== 1 || state.device) return;
+  const device = permitted[0];
+  adoptDevice(state, device);
+  state.restoring = device;
+  // Allow the next 3 s retry plus the existing 12 s silence budget.
+  state.environment.setTimer(() => {
+    if (state.restoring !== device) return;
+    state.restoring = null;
+    state.device = null;
+    device.gatt?.disconnect();
+    linkLost(state, "remembered Bluetooth connection timed out");
+    setBleStatus(state, "off", "");
+  }, 15_000);
+}
+
+/** @param {BleState} state @param {import("./ble-state.js").BleDevice} device */
+function adoptDevice(state, device) {
+  if (state.device === device) return;
+  state.device = device;
+  device.addEventListener("gattserverdisconnected", () => {
+    if (state.device === device) {
+      linkLost(state, "the radio link dropped");
+    }
+  });
 }
 /** @param {BleState} state @param {string} path @param {TunnelRequestInit} init */
 async function requestThroughLink(state, path, init) {
@@ -197,6 +227,7 @@ async function receiveEnvelope(state, envelope, epoch) {
   state.lastAuthenticated = state.environment.now();
   if (message.kind === MessageKind.WELCOME) {
     if (state.pendingSession === session) {
+      state.restoring = null;
       state.pendingSession = null;
       state.handshake?.resolve();
     }

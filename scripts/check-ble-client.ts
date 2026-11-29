@@ -21,7 +21,50 @@ export async function checkBleClient(): Promise<void> {
   await delayedReadRecovery();
   await slowDownload();
   await requestDeadlines();
+  await rememberedPi();
   console.log("check-ble-client: all checks passed");
+}
+
+async function rememberedPi(): Promise<void> {
+  for (const stalled of [false, true]) {
+    const rig = await createRig({ getDevices: device => [device] });
+    let chooserCalls = 0;
+    let disconnects = 0;
+    let status = "";
+    rig.environment.bluetooth!()!.requestDevice = async () => {
+      chooserCalls++;
+      return rig.device;
+    };
+    const disconnect = rig.device.gatt!.disconnect;
+    rig.device.gatt!.disconnect = () => {
+      disconnects++;
+      disconnect();
+    };
+    if (stalled) {
+      rig.device.gatt!.connect = () => new Promise(() => undefined);
+    }
+    rig.client.onBleStatus(next => {
+      status = next;
+    });
+    try {
+      await rig.client.restoreRememberedPi();
+      const connection = connectionFor(rig);
+      connection.policy.start();
+      if (stalled) {
+        await until(() => status === "connecting", "remembered device connecting");
+        await rig.clock.advance(15_000);
+        assert.equal(rig.client.deviceChosen(), false, "expired restore retained the device");
+        assert.equal(status, "off", "expired restore did not return to Not connected");
+        assert.equal(disconnects, 1, "expired restore did not disconnect");
+        await assert.rejects(within(rig.client.reconnect(), "expired connection cleared"), /no Pi chosen/);
+      } else {
+        await until(() => connection.messages.length > 0, "telemetry from remembered device");
+      }
+      assert.equal(chooserCalls, 0, "restoration opened the chooser");
+    } finally {
+      await rig.close();
+    }
+  }
 }
 
 function connectionFor(rig: Rig) {

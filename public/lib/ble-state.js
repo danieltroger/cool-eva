@@ -24,6 +24,7 @@ export function createBleState(options) {
   const state = {
     environment,
     device: null,
+    restoring: null,
     session: null,
     pendingSession: null,
     connecting: null,
@@ -89,7 +90,7 @@ const MAX_INBOUND_MESSAGE_BYTES = 256 * 1024;
  * @property {(type: "gattserverdisconnected", listener: () => void) => void} addEventListener
  */
 
-/** @typedef {{ requestDevice: (options: { filters: { services: string[] }[] }) => Promise<BleDevice> }} WebBluetooth */
+/** @typedef {{ requestDevice: (options: { filters: { services: string[] }[] }) => Promise<BleDevice>, getDevices?: () => Promise<BleDevice[]> }} WebBluetooth */
 
 /**
  * @typedef {object} BleEnvironment
@@ -112,6 +113,7 @@ const MAX_INBOUND_MESSAGE_BYTES = 256 * 1024;
  * @typedef {object} BleTransportState
  * @property {BleEnvironment} environment
  * @property {BleDevice | null} device
+ * @property {BleDevice | null} restoring
  * @property {Session | null} session
  * @property {Session | null} pendingSession
  * @property {Promise<Session> | null} connecting
