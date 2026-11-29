@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isPlausible } from "../public/lib/bounds.js";
 import { CHARGE_SETPOINT_CAN_ID } from "../src/can/charge-setpoint.ts";
 import { decodeCruiseFrame } from "../src/can/cruise.ts";
 import { decodeFrame } from "../src/can/decode.ts";
@@ -21,6 +22,10 @@ export function checkCruiseDecode(): void {
       assert.deepEqual(decodeFrame(0x120, request), []);
 
       const target = decoded[0].value;
+      assert.ok(
+        isPlausible("cruise_set_speed_kmh", target, "km/h", "drive"),
+        `bound rejects a captured setting: ${captured}`
+      );
       if (request[0] === 0x9b) {
         assert.ok(Math.abs(target - Number(speedText)) <= 1, `set speed versus independent speed: ${captured}`);
         setCount++;

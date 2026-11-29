@@ -441,9 +441,10 @@ export function decodeFrame(id: number, data: Buffer): DecodedValue[] {
         // needs a 3-second hold. It does not: both presses were under one second and
         // both armed cruise. This is NOT a side-effect-free button.
         { key: "btn_cruise_enable", value: bit(buttons, 1) },
-        // bit 2, cruise SET SPEED. Of 43 captured set replies, 37 follow ON/OFF
-        // arming and six follow SET. The identifying 1.794 s SET hold produced
-        // adjustments to 93 and 94 km/h; arming had already captured 92 km/h.
+        // bit 2, cruise SET SPEED. ✅ CONFIRMED: held at all 205 adjustment requests.
+        // Of 43 captured set replies, 37 follow ON/OFF arming and six follow SET.
+        // The identifying 1.794 s SET hold produced adjustments to 93 and 94 km/h;
+        // arming had already captured 92 km/h.
         // See docs/can-0x121-cruise.md and docs/can-decode-findings.md.
         //
         // ⚠️ "Exactly once in 1.1 M frames" was the 14-capture corpus. The whole archive
