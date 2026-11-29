@@ -33,6 +33,7 @@ export const SIMULATOR_MESSAGE = "Disabled in the simulator: nothing is sent to 
 
 // All router literals are pinned by check-simulator. Generic entries are deliberate, including the absent fan.
 export const SIMULATOR_REPLY_ROUTES = {
+  "/keep-awake": "action",
   "/settings": "action",
   "/settings/apply": "action",
   "/settings/hub": "action",

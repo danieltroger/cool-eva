@@ -860,6 +860,10 @@ const CHECKS: SelfCheck[] = [
       "the four approved Service actions and the actual server dispatch vocabulary, complete unconfirmed request fixtures, confirmation gates split between Service and Charge, and the exact confirmation tokens the UI sends",
   },
   {
+    script: "scripts/check-keep-awake.ts",
+    covers: "A9/A8 standard sessions and tester-present, bus lease exclusion, bounded endings and fresh motion",
+  },
+  {
     script: "scripts/check-kwp-multiframe.ts",
     covers:
       "the multi-frame half of the VCU's custom-KWP channel: the five read services and the guard that keeps every write unexpressible, ISO-TP segmentation against the 0x35 request frame captured 2026-08-08 and flow control in both directions, the one multi-frame reply with real bytes behind it (A8 bank-2 0x2001, reconstructed from two independent live records), the gapped / short / oversized / foreign / flooding replies the transport must abandon rather than complete, and the whole 0x35/0x36/0x37 bulk sequence with its block cap, cancellation and bus lease",

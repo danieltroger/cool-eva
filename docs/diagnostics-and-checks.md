@@ -300,7 +300,7 @@ A multi-frame reply does not arrive unless the tester answers the First Frame wi
 
 `GET` how the current or last sweep is going and whether the bike may be serviced; `POST` start one (refused, not queued, if one is already running); `DELETE` ask a running one to stop, keeping what it has.
 
-**⚠️ This endpoint causes traffic on the bike's bus**, and it is one of five that can:
+**⚠️ This endpoint causes traffic on the bike's bus**, and it is one of six that can:
 
 | endpoint | what it puts on the bus |
 | --- | --- |
@@ -309,6 +309,7 @@ A multi-frame reply does not arrive unless the tester answers the First Frame wi
 | `POST /vcu-write` | the only one that CHANGES anything — its own switch, `SERVICE_WRITE_ENABLED` |
 | `POST /lifetime-read` | components 51 and 52's freeze frames, and it parks the OBD poller to do it |
 | `POST /freeze-frame-read` | `0x18`, then `0x17` per listed component — ~30 exchanges, and it parks the poller for up to 12 s |
+| `POST /keep-awake?action=start` | standard diagnostic sessions and tester-present on A9 and A8 for up to 90 minutes; [Keep awake](keep-awake.md) |
 
 ⚠️ The fifth landed with #226, which is the event the warning below was written in anticipation of. It is also the longest bus-touching action here and the only one whose length the BIKE decides, so it carries its own deadline rather than a fixed amount of work — [`docs/freeze-frame.md`](freeze-frame.md).
 

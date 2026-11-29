@@ -45,6 +45,9 @@ import { handleVcuProbeEndpoint } from "./http/vcu-probe.ts";
 import { handleVcuWriteEndpoint } from "./http/vcu-write.ts";
 import { createVcuReadRunner } from "./vcu/read-runner.ts";
 import { createVcuWriteRunner } from "./vcu/write-runner.ts";
+import { createKeepAwake } from "./vcu/keep-awake.ts";
+import { chargePathIsActive } from "./vcu/charge-session.ts";
+import { handleKeepAwakeEndpoint } from "./http/keep-awake.ts";
 import { readRunningVersion, beginRunningVersionChecks } from "./version.ts";
 import { startChargeAckWatch } from "./charge/ack-watch.ts";
 import { loadLatestSweep, loadLatestTableType } from "./vcu/snapshot-store.ts";
@@ -339,9 +342,15 @@ console.warn(
   "service-write: reachable devices may request motorcycle changes. Existing gates and audit history apply. See Settings → Who can control my bike?"
 );
 
+const keepAwake = createKeepAwake({
+  channel: () => channel ?? null,
+  gate: () => vcuReadRunner.gate(),
+  chargePathLive: () => chargePathIsActive(key => ({ value: latestValue(key), ageMs: ageMs(key) })),
+});
 const receiveContext = {
   readRunner: vcuReadRunner,
   writeRunner: vcuWriteRunner,
+  keepAwake,
   obdResponse: replay ? recordObservedMode01 : handleResponse,
   noteTraffic: () => {
     canTrafficAt = monotonicNow();
@@ -489,6 +498,7 @@ function systemStatus(): DashboardSystemStatus {
           ? "unknown"
           : "down";
   return {
+    keepAwake: keepAwake.status() ?? undefined,
     settingsFault:
       settingsRuntime.fault ?? (settingsRestart.status().state === "failed" ? settingsRestart.status().message : null),
     can: {
@@ -533,6 +543,10 @@ const server = createServer(async (req, res) => {
   }
   if (handleMutationGuard(req, res, url.pathname)) return;
 
+  if (url.pathname === "/keep-awake") {
+    await handleKeepAwakeEndpoint(req, res, url, keepAwake);
+    return;
+  }
   if (url.pathname === "/recording/flush") {
     await handleRecordingFlushEndpoint(req, res);
     return;
@@ -779,6 +793,7 @@ const isShutdownRequested = installRequestedShutdown([
   { name: "stop automatic fan control", run: () => fanAutomatic.stop() },
   { name: "stop automatic charging", run: () => chargeAutomatic.stop() },
   { name: "idle the fan bridge", run: () => fanController.stop() },
+  { name: "stop keeping awake", run: () => keepAwake.stop() },
   { name: "stop the CAN channel", run: () => channel?.stop() },
   { name: "stop WebSockets", run: () => ws.stop() },
   { name: "close HTTP", run: () => server.close() },

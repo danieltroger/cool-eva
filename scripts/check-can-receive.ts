@@ -25,6 +25,7 @@ export async function checkCanReceive(): Promise<void> {
     ts_usec: 123_456,
   };
   const context: ReceiveContext = {
+    keepAwake: { handleCanFrame: () => false },
     noteTraffic: () => calls.push("traffic"),
     readRunner: {
       handleCanFrame: (id, data, arrival) => {

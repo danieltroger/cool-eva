@@ -1,6 +1,7 @@
 import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { snapshot, onChange, type LiveValue } from "./can/signals.ts";
+import type { KeepAwakeStatus } from "./vcu/keep-awake.ts";
 
 // Event-driven push to the phone dashboard:
 //   • full snapshot on connect
@@ -37,6 +38,7 @@ export interface DashboardMessage {
 }
 
 export interface DashboardSystemStatus {
+  keepAwake?: KeepAwakeStatus;
   settingsFault: string | null;
   can: { state: "up" | "down" | "unknown"; message: string };
 }
