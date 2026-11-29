@@ -622,15 +622,15 @@ const REPLAY: ReplayCase[] = [
   {
     id: 0x121,
     frame: "1D FF 93 00 00 00 00 00",
-    why: "the commonest opcode on this id — 204 of the 298 captured 0x121 frames, against 18 for the one we want — and the reason the opcode gate is load-bearing rather than tidy. b2 = 0x93 = 147 would read as 147 A if the frame were decoded on id alone",
-    expect: {},
+    why: "a captured cruise adjustment to 147 km/h. It must reach the cruise decoder without becoming a 147 A charge setting; docs/can-0x121-cruise.md",
+    expect: { cruise_set_speed_kmh: 147 },
     absent: ["dc_charge_limit_selected_a"],
   },
   {
     id: 0x121,
     frame: "1B FF AA 5C 00 00 00 00",
-    why: "2026-08-04 18:04:42 — a query whose answer is in b3, fired WHILE RIDING with nothing plugged in. b2 is the sentinel 0xAA and b3 = 92; b3 = 1 is what keeps it out",
-    expect: {},
+    why: "2026-08-04 18:04:42 — cruise set to 92 km/h, matching the independent speed report. The speed is in b3, unlike the adjustment reply",
+    expect: { cruise_set_speed_kmh: 92 },
     absent: ["dc_charge_limit_selected_a"],
   },
   {

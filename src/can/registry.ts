@@ -488,6 +488,9 @@ export const SIGNALS: SignalDef[] = [
   // sits. Whether it is literally the number on the dash is UNCONFIRMED and one glance
   // at the speedo against the phone settles it. docs/can-0x410.md.
   { key: "dash_speed_kmh", unit: "km/h", group: "drive", source: "stream", deadband: 0.5, bounds: [0, 400] },
+  // An event acknowledgement, not a speed sensor or an indication that cruise is active.
+  // Retained across cancellations; absent after logger restart until the next acknowledgement.
+  { key: "cruise_set_speed_kmh", unit: "km/h", group: "drive", source: "stream", onDemand: true, bounds: [30, 160] },
   { key: "motor_torque_can_nm", unit: "Nm", group: "drive", source: "stream", deadband: 0.5 },
   { key: "motor_power_can_kw", unit: "kW", group: "drive", source: "stream", deadband: 0.05 },
 

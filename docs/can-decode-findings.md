@@ -1041,12 +1041,14 @@ b0    what it is                       b2            b3         b4
 0x18  DC current limit changed         amps, 1..75   1          0x4B = 75  ← decoded
 0x1A  AC current limit changed         amps, 1..15   1          0x0F = 15
 0x16  charge stop                      1             0          0
-0x1B  a query; the answer is in b3      0xAA          40..145    0
-0x1D  a query; the answer is in b2      45..147       0          0
+0x1B  cruise set acknowledgement      0xAA          km/h       0
+0x1D  cruise adjustment acknowledged  km/h          0          0
 0x02 / 0x14 / 0x1E / 0x2C              other traffic, none of it amps
 ```
 
 **The opcode gate is load-bearing, not defensive tidiness:** of the 298 captured 0x121 frames only 18 are ours, and 0x1D alone accounts for 204 of them and reaches b2 = 147, which would read as a wild charge current if the opcode were not checked. Worse, **opcode 0x2C has been seen carrying b2 = 0x4B = 75** — the exact number a wrong decode would most easily be believed.
+
+The two former “query” labels are resolved by the captured cruise sequences: 43 set replies agree with the independent speed report within 1 km/h, and 205 adjustments match their requested one-km/h steps exactly. Their reported settings are now logged by `src/can/cruise.ts`; see [the cruise acknowledgement evidence and event limitations](can-0x121-cruise.md). The older charge-only counts above retain their original corpus.
 
 **0x120 is deliberately NOT decoded** — it is the truncated half of the pair (b3/b4 are 0 there, so it carries no ceiling), and it is also the id this project TRANSMITS the RTC sync on (`src/vcu/service-actions.ts`).
 
