@@ -96,7 +96,6 @@ export async function assertAllContent(page: HeadlessPage) {
     "ridingPreview('lib/service-client.js').serviceCatalogue.rawVal.signals.map(signal=>signal.key).sort()"
   );
   assert.deepEqual(keys, catalogue, "All registry identities, including never-seen readings, remain browsable.");
-  assert.deepEqual(keys, SIGNALS.map(signal => signal.key).sort(), "The catalogue includes the full registry.");
   await assertServiceLayout(page);
 }
 

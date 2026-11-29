@@ -21,12 +21,13 @@
 // The AC twin (0x1A) is decoded too now, but ONLY for its ceiling (b4): charge_limit_a
 // already carries the AC setpoint off 0x10A b7 ÷ 7, whereas nothing else on the bus states the
 // AC ceiling a charge-current command must echo. docs/can-0x121-charge-command.md.
-//
-// ⚠️ THIS FRAME IS AN EVENT — it fires when the dial moves and at no other time; 5 of 10
+
+// ⚠️ The charge-limit messages are EVENTS when the dial moves; 5 of 10
 // captured DC sessions contain none at all. So the value is the LAST SETTING SEEN, not a
 // poll: it is absent after a restart until the dial is next touched, and its tile greys out
 // 8 s after arriving. That is honest and must not be papered over with a timer. ❓ Whether
 // the setting survives a power cycle is not answerable from this bus; issue #51 has the check.
+// Other 0x121 opcodes carry cruise acknowledgements; see docs/can-0x121-cruise.md.
 //
 // Opcode table, session-by-session evidence and the log-on-change trap that bites this
 // signal alone: docs/can-decode-findings.md § "0x121 — the rider's own charge-current limit".
@@ -68,7 +69,7 @@ export function decodeChargeSetpointFrame(data: Buffer): DecodedValue[] {
   }
   // b3 = 1 means "a limit is in force", and ONLY the two limit-change opcodes ever set
   // it: the charge stop sends b3 = 0, as do 0x02/0x1D/0x1E/0x2C. The other two are not 0
-  // but are not 1 either — 0x1B answers a query in this byte (40..145) and 0x14 reads 138
+  // but are not 1 either — 0x1B carries the cruise set speed here (40..145), and 0x14 reads 138
   // — so this is a genuine second discriminator rather than a restatement of the opcode.
   if (data[3] !== 1) {
     return [];
