@@ -96,7 +96,11 @@ async function tick(context: Context, hold: Hold, opening = false): Promise<bool
   }
   if (context.hold !== hold) return false;
   hold.timer = setTimeout(
-    () => void tick(context, hold),
+    () =>
+      void tick(context, hold).catch(error => {
+        console.error("keep-awake: tick failed; ending the hold", error);
+        end(context, hold);
+      }),
     Math.min(context.options.testerPeriodMs ?? 500, remaining(context, hold))
   );
   return true;

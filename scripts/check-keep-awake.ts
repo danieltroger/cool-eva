@@ -7,13 +7,13 @@ import { evaluateServiceGate, sampleServiceGate } from "../src/vcu/service-gate.
 import { simulateVcuMicros } from "./simulated-vcu-micro.ts";
 
 export async function checkKeepAwake(): Promise<void> {
-  for (const ending of ["stop", "expiry", "send-error", "motion"] as const) {
+  for (const ending of ["stop", "expiry", "send-error", "motion", "speed"] as const) {
     await checkEnding(ending);
   }
   console.log("✓ keep awake: A9/A8 sessions, lease exclusion, bounded endings and fresh motion");
 }
 
-async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion"): Promise<void> {
+async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion" | "speed"): Promise<void> {
   const bus = simulateVcuMicros(
     (["A9", "A8"] as const).map(target => ({ target, records: new Map<number, Uint8Array>() }))
   );
@@ -22,6 +22,7 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion"):
   let speed = 0;
   let go = 0;
   let readingAge = 0;
+  let chargePathLive = false;
   const send = bus.channel.send.bind(bus.channel);
   bus.channel.send = message => {
     sends += 1;
@@ -40,7 +41,7 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion"):
           ageMs: readingAge,
         }))
       ),
-    chargePathLive: () => false,
+    chargePathLive: () => chargePathLive,
     durationMs,
     testerPeriodMs: ending === "send-error" ? 500 : 10,
   });
@@ -54,23 +55,18 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion"):
     } finally {
       other.lease.release();
     }
+    speed = 12;
+    assert(!(await controller.start()).ok && busHeldBy() === null, "moving bike refuses start");
+    speed = 0;
+    chargePathLive = true;
+    assert(!(await controller.start()).ok && busHeldBy() === null, "live charge path refuses start");
+    chargePathLive = false;
     assert.equal((await controller.start()).ok, true, "opens both standard sessions");
     const status = controller.status();
     assert(status && status.remainingMs > 0 && status.remainingMs <= durationMs, "reports remaining time");
     const competing = acquireBus("a competing read");
     assert(!competing.ok && competing.heldBy === "keep awake", "the hold excludes other bus users by name");
     await delay(ending === "send-error" ? 575 : 75);
-    assert.deepEqual(bus.sentRequests.slice(0, 2), ["A9 10 81", "A8 10 81"], "opens A9 before A8");
-    assert.deepEqual(
-      bus.sentRequests.filter(request => request.includes("10 81")),
-      ["A9 10 81", "A8 10 81"],
-      "opens each session only once"
-    );
-    assert(bus.sentRequests.includes("A9 3E") && bus.sentRequests.includes("A8 3E"), "pings both micros");
-    assert(
-      bus.sentFrames.every(frame => /^(A9|A8) (02 10 81|01 3E) 00(?: 00)*$/.test(frame)),
-      "only session and tester-present frames"
-    );
     if (ending === "stop") {
       controller.stop();
     } else if (ending === "expiry") {
@@ -84,12 +80,24 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion"):
       readingAge = 2000;
       await delay(75);
       assert.notEqual(controller.status(), null, "stale speed and go do not end the hold");
-      speed = 0;
+      speed = ending === "speed" ? 12 : 0;
+      go = ending === "speed" ? 0 : 1;
       readingAge = 0;
       await delay(75);
     }
     const sendsAtEnd = sends;
     await delay(350);
+    assert.deepEqual(bus.sentRequests.slice(0, 2), ["A9 10 81", "A8 10 81"], "opens A9 before A8");
+    assert.deepEqual(
+      bus.sentRequests.filter(request => request.includes("10 81")),
+      ["A9 10 81", "A8 10 81"],
+      "opens each session only once"
+    );
+    assert(bus.sentRequests.includes("A9 3E") && bus.sentRequests.includes("A8 3E"), "pings both micros");
+    assert(
+      bus.sentFrames.every(frame => /^(A9|A8) (02 10 81|01 3E) 00(?: 00)*$/.test(frame)),
+      "only session and tester-present frames"
+    );
     assert.equal(sends, sendsAtEnd, `${ending}: no frame after the end`);
     assert.equal(busHeldBy(), null, `${ending}: lease released`);
     assert.equal(controller.status(), null, `${ending}: status cleared`);
