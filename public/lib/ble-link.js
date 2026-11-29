@@ -112,7 +112,6 @@ async function restoreRememberedDevice(state) {
   state.environment.setTimer(() => {
     if (state.restoring !== device) return;
     state.restoring = null;
-    if (state.session) return;
     state.device = null;
     device.gatt?.disconnect();
     linkLost(state, "remembered Bluetooth connection timed out");

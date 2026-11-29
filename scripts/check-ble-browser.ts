@@ -53,8 +53,8 @@ export async function checkBleBrowser(): Promise<void> {
     assert.equal(chooserCalls, 0, "opening the page must leave selection to a tap");
 
     connectNow();
+    assert.equal(chooserCalls, 1, "Connect must reach requestDevice before awaiting anything");
     await until(() => store.connection.val === "live", "live telemetry after repicking the same device", 5_000);
-    assert.equal(chooserCalls, 1);
 
     rig.device.gatt!.disconnect();
     await settle();
