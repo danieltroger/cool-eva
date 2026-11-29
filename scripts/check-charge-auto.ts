@@ -64,8 +64,11 @@ import { join } from "path";
 import { CHARGE_MANAGER_STATE_DC } from "../src/fan/curve.ts";
 import { defineSignals, latestValue, record } from "../src/can/signals.ts";
 import { SIGNALS } from "../src/can/registry.ts";
-import { startChargeAutomatic } from "../src/charge/auto.ts";
+import { AUTO_TICK_MS, startChargeAutomatic } from "../src/charge/auto.ts";
 import { createVcuWriteRunner } from "../src/vcu/write-runner.ts";
+import { mock } from "node:test";
+import { ARCHIVE_SESSIONS } from "./charge-archive-sessions.ts";
+import { parseSamples, replayOpenLoop } from "./charge-auto-archive.ts";
 
 // The automatic DC charge-current controller, driven through the three real stops of 2026-09-07 and
 // a spread of weather it never saw. On a laptop, with no bike.
@@ -1575,6 +1578,98 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
     `§21 the pace held ${gridPaceHolds} of §11's grid ticks, not the pinned ${EXPECTED_GRID_PACE_HOLDS}. Zero would ` +
       `make §21 vacuous and a much larger number would make it a rule rather than a wait — re-derive it and say why`
   );
+}
+
+// ── §22 the real runner and the standalone rule command the same archive ──
+{
+  const savedNow = Object.getOwnPropertyDescriptor(performance, "now");
+  let replayNowMs = 0;
+  let commands: { atMs: number; amps: number }[] = [];
+  const archiveSignals = SIGNALS.map(definition =>
+    definition.key === "batt_temp_hi" || definition.key === "soc" ? { ...definition, deadband: -1 } : definition
+  );
+  Object.defineProperty(performance, "now", { configurable: true, value: () => replayNowMs });
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    record("soc", 0);
+    await Promise.resolve();
+    const automatic = startChargeAutomatic({
+      commandChargeCurrent: async amps => {
+        commands.push({ atMs: replayNowMs, amps });
+        return { succeeded: true, message: "" };
+      },
+    });
+    try {
+      for (const session of ARCHIVE_SESSIONS) {
+        const sessionStartedAtMs = replayNowMs;
+        commands = [];
+        defineSignals(SIGNALS);
+        record("charge_manager_state", 0);
+        record("batt_temp_hi", 999);
+        record("soc", 0);
+        record("fast_dc_target_a", 0);
+        await Promise.resolve();
+        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
+        record("fast_dc_limit_max_a", session.ceilingAmps);
+        await Promise.resolve();
+        const series = [
+          ["batt_temp_hi", session.temperature],
+          ["soc", session.soc],
+          ["fast_dc_target_a", session.requested],
+        ];
+        const events = series
+          .flatMap(([key, packed]) => parseSamples(packed).map(sample => ({ key, ...sample })))
+          .sort((left, right) => left.atMs - right.atMs);
+        let nextEvent = 0;
+        for (let tickAtMs = AUTO_TICK_MS; tickAtMs <= session.spanMs; tickAtMs += AUTO_TICK_MS) {
+          // These are already logged change events, including repeated values across resets.
+          defineSignals(archiveSignals);
+          while (nextEvent < events.length && events[nextEvent].atMs <= tickAtMs) {
+            const event = events[nextEvent++];
+            replayNowMs = sessionStartedAtMs + event.atMs;
+            record(event.key, event.celsius);
+            await Promise.resolve();
+          }
+          replayNowMs = sessionStartedAtMs + tickAtMs;
+          defineSignals(SIGNALS);
+          for (const key of [
+            "batt_temp_hi",
+            "soc",
+            "fast_dc_target_a",
+            "charge_manager_state",
+            "fast_dc_limit_max_a",
+          ]) {
+            const value = latestValue(key);
+            if (value !== null) {
+              record(key, value);
+            }
+          }
+          await Promise.resolve();
+          mock.timers.tick(AUTO_TICK_MS);
+          await Promise.resolve();
+        }
+        const expected = replayOpenLoop(session, AUTO_TICK_MS / 1000).commandsAt.map(({ atMs, amps }) => ({
+          atMs: sessionStartedAtMs + atMs,
+          amps,
+        }));
+        if (JSON.stringify(commands) !== JSON.stringify(expected)) {
+          failures.push(
+            `§22 ${session.name}: runner ${JSON.stringify(commands)} differs from rule ${JSON.stringify(expected)}`
+          );
+        }
+      }
+    } finally {
+      automatic.stop();
+    }
+  } finally {
+    mock.timers.reset();
+    defineSignals(SIGNALS);
+    if (savedNow) {
+      Object.defineProperty(performance, "now", savedNow);
+    } else {
+      Reflect.deleteProperty(performance, "now");
+    }
+  }
 }
 
 if (failures.length > 0) {

@@ -5,10 +5,11 @@ import { RATE_WINDOW_MS, type TemperatureSample } from "./rate.ts";
 import { isSocPlausible, SOC_WINDOW_MS, type SocSample } from "./soc.ts";
 import {
   CHARGE_AUTO_REASON,
-  decideChargeCurrent,
   type ChargeAutoDecision,
+  type ChargeAutoInput,
   type ChargeAutoReason,
 } from "./auto-curve.ts";
+import { temperatureHold } from "./limits/temperature-hold.ts";
 
 // The half of the automatic charge controller that touches the world: it reads five signals off the
 // bus, hands them to the pure rule in ./auto-curve.ts, and sends the answer through the write
@@ -106,6 +107,7 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     mode: "automatic",
     reason: CHARGE_AUTO_REASON.NO_HISTORY,
     lastCommand: null,
+    temperatureHoldAmps: null,
     lastSentAmps: null,
     riderOverride: false,
     samples: [],
@@ -195,6 +197,7 @@ interface AutoContext {
    * stopped engaging on the bike — caught in review, and made unrepresentable here instead.
    */
   lastCommand: { amps: number; atMs: number } | null;
+  temperatureHoldAmps: number | null;
   /** The last current this Pi put on the bus, automatic or hand-set. The echo test compares to it. */
   lastSentAmps: number | null;
   riderOverride: boolean;
@@ -230,6 +233,7 @@ async function runTick(context: AutoContext): Promise<void> {
       // `commandedAmps ?? ceiling`) and `stepTo` clamps to it, so with nothing commanded yet the
       // move can only have been downwards.
       context.lastCommand = { amps: decision.amps, atMs: monotonicNow() };
+      context.temperatureHoldAmps = decision.amps;
       record("charge_auto_target_a", decision.amps);
     } else {
       // Not swallowed: a refused command means the bike is not where the rule thought it was, and
@@ -246,7 +250,7 @@ async function runTick(context: AutoContext): Promise<void> {
 /** Reads the bus and asks the pure rule. Separate so the reading is visible next to the decision. */
 function decide(context: AutoContext): ChargeAutoDecision {
   const packTemperatureC = latestValue("batt_temp_hi");
-  return decideChargeCurrent({
+  const input: ChargeAutoInput = {
     enabled: context.mode === "automatic",
     packTemperatureC,
     packTemperatureAgeMs: ageMs("batt_temp_hi"),
@@ -266,7 +270,8 @@ function decide(context: AutoContext): ChargeAutoDecision {
     requestedAmps: latestValue("fast_dc_target_a"),
     lastCommandAtMs: context.lastCommand?.atMs ?? null,
     nowMs: monotonicNow(),
-  });
+  };
+  return temperatureHold(input, context.temperatureHoldAmps).decision;
 }
 
 function remember(context: AutoContext, celsius: number): void {
@@ -343,6 +348,7 @@ function rememberSoc(context: AutoContext, percent: number): void {
  */
 function forgetSession(context: AutoContext): void {
   context.lastCommand = null;
+  context.temperatureHoldAmps = null;
   context.lastSentAmps = null;
   context.riderOverride = false;
   context.samples.length = 0;
