@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { platingLimitAmperes } from "../src/charge/limits/plating.ts";
+import { heatLimitAmperes } from "../src/charge/limits/heat.ts";
+import { composeLimits, tooHot, type LimitValue } from "../src/charge/limits/compose.ts";
+import {
+  resistanceRatio,
+  temperatureDerivativeCelsiusPerMinute,
+  coolantInletFromHeatSink,
+  coolantInletAtMinutes,
+} from "../src/charge/limits/pack-model.ts";
+
+function checkChargeLimits(): void {
+  for (const [temperature, charge, expected] of [
+    [17, 20, 71.68],
+    [30, 40, 87.04],
+    [47, 20, 133.12],
+    [0, 60, 35.03667937251125],
+    [-15, 95, 10.028082788198379],
+    [40, 85, 51.2],
+  ]) {
+    near(platingLimitAmperes(temperature, charge), expected, `plating ${temperature} °C / ${charge}%`);
+  }
+  for (const [temperature, charge, target, coolant, fanOn, expected] of [
+    [17, 10, 80, 10, true, 139.66007405489572],
+    [45, 10, 80, 35, true, 79.87532800592086],
+    [55, 40, 80, 35, true, 65.29150457991105],
+    [25, 79.9, 80, 20, true, 400],
+    [55, 80, 80, 35, true, 48.825950985027234],
+    [55, 85, 80, 35, true, 48.825950985027234],
+    [58.2, 40, 80, 10, true, 65.32891659520618],
+    [45, 10, 80, 35, false, 70.47894649327782],
+  ] as const) {
+    near(
+      heatLimitAmperes({
+        hottestCelsius: temperature,
+        stateOfChargePercent: charge,
+        targetStateOfChargePercent: target,
+        coolantInletCelsius: coolant,
+        fanOn,
+      }),
+      expected,
+      `heat ${temperature} °C / ${charge}%`
+    );
+  }
+  near(resistanceRatio(17), 2.662401202654942, "cold resistance");
+  near(temperatureDerivativeCelsiusPerMinute(70, 45, 34.6), 0.46258461221199465, "recorded-current heating");
+  near(coolantInletFromHeatSink(45, 22.3, true), 30.59951573849879, "coolant equilibrium");
+  near(
+    coolantInletAtMinutes(
+      { hottestCelsius: 40, coolantInletCelsius: 34.6, ambientCelsius: 22.3, fanOn: true },
+      45,
+      12,
+      true
+    ),
+    32.74372733846948,
+    "coolant relaxation"
+  );
+  assert.equal(tooHot(64.99), null);
+  assert.equal(tooHot(65), 0);
+  checkMonotonicity();
+  checkMinimum();
+  console.log("PASS battery limits: 20 reference values, monotonicity and named minimum");
+}
+
+function checkMonotonicity(): void {
+  for (let charge = 0; charge <= 100; charge += 2.5) {
+    let previous = -1;
+    for (let temperature = -25; temperature <= 70; temperature += 0.5) {
+      const allowed = platingLimitAmperes(temperature, charge);
+      assert.ok(allowed >= previous - 1e-10, `cooler permits more plating current at ${temperature} °C / ${charge}%`);
+      previous = allowed;
+    }
+  }
+  for (const fanOn of [true, false]) {
+    for (const charge of [10, 40, 70]) {
+      let previous = 400;
+      for (let temperature = 20; temperature <= 62; temperature += 1) {
+        const allowed = heatLimitAmperes({
+          hottestCelsius: temperature,
+          stateOfChargePercent: charge,
+          targetStateOfChargePercent: 80,
+          coolantInletCelsius: temperature - 6,
+          fanOn,
+        });
+        assert.ok(
+          allowed >= 0 && allowed <= previous + 1e-6,
+          `hotter permits more heat current at ${temperature} °C / ${charge}%`
+        );
+        previous = allowed;
+      }
+    }
+  }
+}
+
+function checkMinimum(): void {
+  for (const temperature of [17, 30, 47, 58, 65, 70]) {
+    for (const charge of [0, 40, 70, 95, 100]) {
+      for (const fuse of [30, 75, 110]) {
+        const limits: LimitValue[] = [
+          { id: "plating", amps: platingLimitAmperes(temperature - 2, charge) },
+          {
+            id: "heat",
+            amps: heatLimitAmperes({
+              hottestCelsius: temperature,
+              stateOfChargePercent: charge,
+              targetStateOfChargePercent: 80,
+              coolantInletCelsius: temperature - 10,
+              fanOn: true,
+            }),
+          },
+          { id: "fuse", amps: fuse },
+          { id: "riderCeiling", amps: 100 },
+        ];
+        const stop = tooHot(temperature);
+        if (stop !== null) {
+          limits.push({ id: "tooHot", amps: stop });
+        }
+        const result = composeLimits(limits);
+        assert.equal(result.amps, Math.min(...limits.map(limit => limit.amps)));
+        assert.equal(result.bindingId, limits.find(limit => limit.amps === result.amps)!.id);
+      }
+    }
+  }
+}
+
+function near(actual: number, expected: number, description: string): void {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `${description}: ${actual} instead of ${expected}`);
+}
+
+checkChargeLimits();

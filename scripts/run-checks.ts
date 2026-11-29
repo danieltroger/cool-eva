@@ -440,6 +440,10 @@ const CHECKS: SelfCheck[] = [
       "the Pi's, which no build step can enforce across a .js/.ts boundary",
   },
   {
+    script: "scripts/check-charge-limits.ts",
+    covers: "battery-model references, plating and heat monotonicity, and the minimum with its binding limit",
+  },
+  {
     script: "scripts/check-charge-soc-limit.ts",
     covers:
       "the SOC charge-limit command and decoder against frames the BIKE put on the bus: that the builder " +
