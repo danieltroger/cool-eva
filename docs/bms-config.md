@@ -11,7 +11,7 @@ The unchanged hardware assumptions matter as much as the changed settings:
 | Recorded BMS version | BMS firmware v6.12, from the prior 2026-08-04 error-log report; not a new device read |
 | Configuration tool | Version 6.18.0, confirmed by Daniel |
 | Per-LMU broadcasts | Require BMS ≥ v6.11 and a verified compatible memory map/tool |
-| Clamp assumption | The VCU does not enter battery-temperature limp below the 55 °C release. Daniel reports no known Energica VCU does; a known contrary threshold is a no-go. |
+| Clamp assumption | The VCU does not enter battery-temperature limp below the configured 58 °C release. Daniel reports no known Energica VCU does; a known contrary threshold is a no-go. |
 
 Loading the whole file also loads its cell/sensor layout. cool-eva hard-codes the eleven-module 8/7 layout and absent BAT1 sensors on 6/8; it does not adapt those views to another pack. A known mismatch stops this guide's selective worksheet too. Do not alter the rider's layout or sensor enables to fit the template. A tool's permitted input range does not prove cell compatibility.
 
@@ -71,7 +71,7 @@ Relative to the bike maker's P32B calibration, Daniel moves regen points 7/8 fro
 
 ### Flash status
 
-**Status: to be flashed.** Keep this status until Daniel confirms both writing 17 and reading it back. [Download `17-bounded-clamp-33.bms`](../bms/17-bounded-clamp-33.bms), 223,920 bytes.
+**Current bike: written and read back on 2026-11-22, with a 28 °C reported ceiling and 58 °C true-high release.** The download below remains an archived 33/55 °C reference, not the current bike configuration. [Download `17-bounded-clamp-33.bms`](../bms/17-bounded-clamp-33.bms), 223,920 bytes.
 
 ```text
 SHA-256  97c92f9578a6eab742b7a301bce12e22fdaa8ff4afdbd2666ff02da4b0062193
@@ -81,12 +81,12 @@ SHA-256  97c92f9578a6eab742b7a301bce12e22fdaa8ff4afdbd2666ff02da4b0062193
 
 | Clamp setting              | Selected value |
 | -------------------------- | -------------- |
-| Reported-temperature floor | **33 °C**      |
-| True-high release          | **55 °C**      |
+| Reported-temperature floor | **28 °C**      |
+| True-high release          | **58 °C**      |
 
-The floor uses the bike's observed charging as context: [75 A was held on 2026-09-12 and 2026-09-13](dc-taper.md) while the VCU saw pack temperatures of **29–35 °C**. **75 A is the configured ceiling**, as described in the [charge-current documentation](can-decode-findings.md#0x121--the-riders-own-charge-current-limit). These observations do not guarantee current from a charger at one particular reported temperature.
+The current limits are above. The archived floor selection used the bike's observed charging as context: [75 A was held on 2026-09-12 and 2026-09-13](dc-taper.md) while the VCU saw pack temperatures of **29–35 °C**. **75 A is the configured ceiling**, as described in the [charge-current documentation](can-decode-findings.md#0x121--the-riders-own-charge-current-limit). These observations do not guarantee current from a charger at one particular reported temperature.
 
-Below the release, each reported temperature is the lesser of its true value and the floor in the table. At/above the release, both true temperatures pass through. The operations use wrapping-byte arithmetic and unsigned, truncating Divide; this describes the configuration, not a live test of 17. Only `Postprocessor_Frame_4_Operand_2` and `Postprocessor_Frame_9_Operand_2` change relative to 15. Both use that one floor setting; the 55 °C release is unchanged.
+For the current bike, below the release each reported temperature is the lesser of its true value and the floor in the table. At/above the release, both true temperatures pass through. The operations use wrapping-byte arithmetic and unsigned, truncating Divide; this describes the clamp arithmetic, not a live test at the release. In the archived download, only `Postprocessor_Frame_4_Operand_2` and `Postprocessor_Frame_9_Operand_2` change relative to 15. Both use the archived 33 °C floor setting and 55 °C release; those are not the current bike limits.
 
 `0x200` b0/b3 and `0x206` b7 carry the reported VCU/dash view. In the required long `0x660`, b3/b4 retain true high/low, b5 is the 255/0 gate, b6 is the **pre-gate amount**, and b7 is the reported-high echo:
 
@@ -155,7 +155,7 @@ Verify behavior only at naturally encountered temperatures. Do not heat the pack
 - Read/save the bike's current configuration and compare it before the write; archive behavior is not byte-level identity.
 - After writing 17, read it back and compare every effective field, preserving the file and bus checks above. Only after Daniel confirms both steps, update the guide's [flash-status line](#flash-status).
 - Read back the separately recorded VCU undervoltage settings; do not treat the change record as a new device read.
-- **Only after Daniel confirms flashing 17:** update `CLAMP_FLOOR_C = 35` in `src/can/decode-bms.ts` and its comment to the selected floor; the floor warning uses that constant. Until then they describe the previous live variant. The current monitor's band above 35 and below 55 is a conservative subset for both bounded variants; temperature routing uses actual frame values, not a reconstructed floor.
+- The verified current configuration is monitored with `CLAMP_FLOOR_C = 28` and `LIMP_MODE_TEMP_C = 58` in `src/can/decode-bms.ts`. These bound the diagnostic band; temperature routing still uses actual frame values, not a reconstructed floor.
 
 ## Copy-paste prompt for your own agent
 

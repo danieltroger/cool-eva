@@ -2,32 +2,38 @@
 
 Holds the pack under the thermal cliff during a DC fast charge by lowering the charge current, and gives it back when there is room. `src/charge/auto-curve.ts` decides (pure), `src/charge/rate.ts` measures the heating (pure), `src/charge/auto.ts` reads the bus and transmits, `scripts/check-charge-auto.ts` replays it.
 
+## Configured limits
+
+The battery controller configuration written and read back on **2026-11-22** reports at most **28 °C** until the hottest module reaches **58 °C**, then reports the true temperatures. Automatic DC charge control follows that configuration: **57 °C target, 58 °C cliff**. The monitor expects the same **28/58 °C** clamp boundaries. Tick, gain, floor current and guards are unchanged.
+
+Historical measurements and earlier-controller comparisons below retain the limits used when they were recorded. They are not measurements at the new limits. Boundary checks translate recorded temperature shapes by **+3 °C** to keep exercising the same behavior at 57/58 °C; the original archive stays unchanged.
+
 ## Stock BMS configuration
 
 Daniel reported on **2026-11-03** that with the stock BMS configuration the bike is already down to about **6 kW at 54 °C** and stays around that level. In that state, the controller only changes the maximum-current figure on the bike's dash; it does not control the actual DC charge current. This is Daniel's report about the stock configuration; the bounded-clamp measurements below concern the custom BMS configuration.
 
 ## The cliff, and what it costs
 
-At a **true 55 °C** the config-15 BMS clamp releases, the VCU finally sees the real pack temperature, and the DC current collapses to **~19.5 A**. Measured 2026-09-07 at two stops: **42 minutes lost**. The pack reached exactly 55.0 and never exceeded it.
+Under the archived config-15 limits, at a **true 55 °C** the BMS clamp released, the VCU then saw the real pack temperature, and the DC current collapsed to **~19.5 A**. Measured 2026-09-07 at two stops: **42 minutes lost**. The pack reached exactly 55.0 and never exceeded it.
 
-⚠️ 55 is a **derivation, not a preference**: it is `LIMP_B_TEMP` and the clamp's release point, and it moves if the BMS config or that parameter moves.
+The current cliff follows the battery controller's **58 °C release**. It is a monitor/control expectation, not a change to a vehicle-controller parameter.
 
 ## The rule, whole
 
 ```
-headroomKelvin = (54 − T) − observed heating rate × REACTION_MIN
+headroomKelvin = (57 − T) − observed heating rate × REACTION_MIN
 
-           T ≥ 55                    give up MAX_STEP_A                (the clamp has already released)
-           no usable rate, T ≥ 54    give up the silence's own deficit
-           no usable rate, T < 54    hold — change nothing
-           T ≥ 54                    headroom is capped at 0, so it can only lower or hold
-           |headroom| < 0.5 K        hold                              (below 54 only)
+           T ≥ 58                    give up MAX_STEP_A                (the clamp has already released)
+           no usable rate, T ≥ 57    give up the silence's own deficit
+           no usable rate, T < 57    hold — change nothing
+           T ≥ 57                    headroom is capped at 0, so it can only lower or hold
+           |headroom| < 0.5 K        hold                              (below 57 only)
            otherwise                 step by AMPS_PER_KELVIN × |headroom|, bounded to [1, 15] A
 ```
 
-**The setpoint is 54 °C and the controller holds it from both directions.** Below it with room, the current goes up; at it and still warming, down; at it and not warming, hold; past 55, down hard.
+**The setpoint is 57 °C and the controller holds it from both directions.** Below it with room, the current goes up; at it and still warming, down; at it and not warming, hold; at or past 58, down hard.
 
-⚠️ **`headroomKelvin < 0` is algebraically the old time-to-cliff test aimed one degree lower.** `(54 − T)/rate < REACTION_MIN` is the same inequality, so the steep-heating guard needs no branch of its own — it _is_ this line — and `REACTION_MIN` inherits `HORIZON_MIN`'s sizing rather than replacing it. There is still no thermal model: the rate is the measurement of the cooling, so sun, wind, fan duty and ambient arrive already accounted for.
+⚠️ **`headroomKelvin < 0` is algebraically the old time-to-cliff test aimed one degree lower.** `(57 − T)/rate < REACTION_MIN` is the same inequality, so the steep-heating guard needs no branch of its own — it _is_ this line — and `REACTION_MIN` inherits `HORIZON_MIN`'s sizing rather than replacing it. There is still no thermal model: the rate is the measurement of the cooling, so sun, wind, fan duty and ambient arrive already accounted for.
 
 ### Why the horizon was the primary rule, and why it is not any more
 
@@ -47,14 +53,14 @@ So the rule gains one branch and nothing else:
 ```
 sessionAhead = minutes until the taper falls below what the vehicle is asking for
 
-T < 54  AND  the rule decided to LOWER  AND  (54 − T) − rate × sessionAhead ≥ 0   →  hold
+T < 57  AND  the rule decided to LOWER  AND  (57 − T) − rate × sessionAhead ≥ 0   →  hold
 ```
 
 ⚠️ **The shape is the safety argument, so read what it cannot do.** It is consulted only after the shipped rule has decided _and sized_ its step, so it never raises, never sizes anything, and leaves `AMPS_PER_KELVIN` and the sweep behind it untouched. It cannot fire at or above the setpoint, on a decision that was not a lowering command, or on a `bounded` rather than a fitted rate. **At every tick the rule therefore either decides exactly what it decided before, or holds where it would have lowered — there is no third outcome.** `check-charge-auto.ts` §15 asserts that as a property over 1 500 generated inputs rather than as a fixture.
 
-⚠️ **It is inert at the setpoint on purpose, and 2026-09-11 is why.** That session spent 34 minutes at the 35 A floor from 74 % SOC to full — and still touched 55 at 11:02:33. The pack read 54 throughout, which is exactly where the shipped law is supposed to act, so nothing here may reach it.
+⚠️ **It is inert at the setpoint on purpose, and 2026-09-11 is why.** That session spent 34 minutes at the 35 A floor from 74 % SOC to full — and still touched 55 at 11:02:33. The pack read 54 throughout, which was that controller's setpoint; the same guard now follows the configured target.
 
-⚠️ **One guard inside it is redundant by construction, and is kept anyway.** Measured: delete the `packTemperatureC >= TARGET_C` check in `sessionEndsFirst` and **67 200 inputs at or above the setpoint still decide identically**, because `CLIFF_C` takes every reading of 55 or more before it runs and a reading of exactly 54 only reaches the lowering path when `rate > 0`, which makes the test `0 − rate × minutes` and so always negative. It stays because "never at or above the setpoint" is the headline claim and resting it on two other branches makes it a three-place invariant a future edit could open silently. A mutation deleting it therefore **survives** the check, and `evidence/mutate-201.sh` marks it so: §15 asserts the property itself, and nothing can reach the guard to violate it. The same is true of `taperEnvelopeAmpsAt`'s `?? FULL_REQUEST_A` — unreachable while the table covers 88-100, and a fail-**safe** default kept for the edit that reaches it.
+⚠️ **One guard inside it is redundant by construction, and is kept anyway.** Measured under the earlier limits: deleting the `packTemperatureC >= TARGET_C` check in `sessionEndsFirst` left **67 200 inputs at or above the setpoint deciding identically**. The same algebra applies at the current limits, because `CLIFF_C` takes every reading of 58 or more before it runs and a reading of exactly 57 only reaches the lowering path when `rate > 0`, which makes the test `0 − rate × minutes` and so always negative. It stays because "never at or above the setpoint" is the headline claim and resting it on two other branches makes it a three-place invariant a future edit could open silently. A mutation deleting it therefore **survives** the check, and `evidence/mutate-201.sh` marks it so: §15 asserts the property itself, and nothing can reach the guard to violate it. The same is true of `taperEnvelopeAmpsAt`'s `?? FULL_REQUEST_A` — unreachable while the table covers 88-100, and a fail-**safe** default kept for the edit that reaches it.
 
 ⚠️ **No horizon floor, and no `min(REACTION_MIN, …)` either.** Reaching the branch means the shipped headroom was negative with T below the setpoint, which forces `rate > 0`; a session-ahead longer than `REACTION_MIN` therefore makes the quantity no larger than the one that was already negative and the veto cannot fire. A cap there would be arithmetic that never changes an outcome. What bounds a _wrong_ session-ahead is the direction of the SOC estimate and the setpoint's own inertness, not a constant.
 
@@ -110,7 +116,7 @@ The estimator returns three things instead of two:
 
 |  | when | the controller does |
 | --- | --- | --- |
-| `unknown` | less than 5 min of history — early in a session, or after a restart | at or above 54 °C, descend by the silence's own deficit; below, hold and change nothing |
+| `unknown` | less than 5 min of history — early in a session, or after a restart | at or above 57 °C, descend by the silence's own deficit; below, hold and change nothing |
 | `bounded(R̄)` | enough time, fewer than 3 distinct whole degrees, and the reading **rose** across the window | treat `R̄` as the rate |
 | `not-rising` | the same, but the reading did not rise — it never moved, or its net movement was down | spend **nothing**: the measured heating is zero. See the next section |
 | `rate(R)` | a least-squares slope over the window | use it |
@@ -119,13 +125,13 @@ The span is measured **to now**, not to the newest sample: samples arrive only w
 
 ⚠️ **And the window is anchored.** The same mistake has a second timescale: a pack holding one whole degree emits nothing at all, so after ten minutes the window simply _empties_ and the answer flips back to `unknown` — firing exactly when the controller **succeeds**, because a current low enough to hold the temperature steady is a current that stops the reading ticking. Measured on the shipped modules before the fix: 74 A → 35 A in eight minutes on a pack whose own history proves it is not heating. So the estimator keeps the newest sample from _before_ the window as an anchor, and `src/charge/auto.ts` keeps one such sample in the ring rather than trimming it away.
 
-⚠️ **The blind descent is sized from the silence, not from a constant** — substituting the `1/t` bound into `headroomKelvin` at the setpoint leaves `REACTION_MIN / t` kelvin of deficit, so this branch and the cap above rest on one measurement rather than two guesses. With no samples at all there is no bound to read and it takes the full `MAX_STEP_A`: a pack reading ≥ 54 with no history whatsoever is the least safe thing the branch sees.
+⚠️ **The blind descent is sized from the silence, not from a constant** — substituting the `1/t` bound into `headroomKelvin` at the setpoint leaves `REACTION_MIN / t` kelvin of deficit, so this branch and the cap above rest on one measurement rather than two guesses. With no samples at all there is no bound to read and it takes the full `MAX_STEP_A`: a pack reading ≥ 57 with no history whatsoever is the least safe thing the branch sees.
 
 ⚠️ **The frozen grid cannot arbitrate that choice and must not be quoted as if it could.** The branch only runs while the span is under `RATE_MIN_SPAN_MS`, and the silence cannot exceed the span, so on the grid the deficit always saturates and a fixed `MAX_STEP_A` is byte-identical at every feasible candidate. The evidence is the argument plus `check-charge-auto.ts` §14, which drives it in the non-saturated regime.
 
 ## A bound is not a rate (#276)
 
-⚠️ **The setpoint is 54 °C and until this change the rule could not raise the current above a reading of 52, however steady the pack was — and below 52 it could not stop.** `estimateHeatingRate`'s bounded arm returns `distinct × 60 000 / spanMs`, and with `distinct ≥ 1` and the span clamped to the window that can never be smaller than **0.1 K/min**. `predictedHeadroomKelvin` spends it over `REACTION_MIN`, so a pack that has not moved for an hour is charged **1.2 K of phantom climb**; a raise needs `(54 − T) − 1.2 ≥ 0.5`, i.e. `T ≤ 52.3`. The guard in § "At the setpoint, a bound is not evidence of heating" already refuses to spend one **at** the setpoint — _"it says only 'the reading did not move'"_ — and nothing made the same argument one degree lower.
+⚠️ **At the historical 54 °C setpoint, until #276 the rule could not raise the current above a reading of 52, however steady the pack was — and below 52 it could not stop.** `estimateHeatingRate`'s bounded arm returns `distinct × 60 000 / spanMs`, and with `distinct ≥ 1` and the span clamped to the window that can never be smaller than **0.1 K/min**. `predictedHeadroomKelvin` spends it over `REACTION_MIN`, so a pack that has not moved for an hour is charged **1.2 K of phantom climb**; a raise needs `(54 − T) − 1.2 ≥ 0.5`, i.e. `T ≤ 52.3`. The guard in § "At the setpoint, a bound is not evidence of heating" already refuses to spend one **at** the setpoint — _"it says only 'the reading did not move'"_ — and nothing made the same argument one degree lower.
 
 **The fix is the direction the reading actually went.** A bound is on the MAGNITUDE, so it is evidence of heating only when the window's net movement was upward. `distinct = 2` rising still answers `bounded` at its old value, which is why `check-charge-auto.ts` §2's _"a bounded rate that puts the cliff inside the horizon must still close"_ is untouched. A window that never moved, or whose net movement was down, answers **`not-rising`** — and that arm carries **no number at all**, so `rate.perMinute` is a type error on it and no future caller can spend it by accident.
 
@@ -219,14 +225,17 @@ _"Don't be too scared of hitting 55 every now and then — that gives faster sig
 
 **The hunch is directionally right and it is not shipped.** A bolder rule really does deliver more charge — up to **+2.7 %** pooled — and that is _after_ the model has charged it for every derate, so the crossings do pay for themselves on this evidence. What it buys them with is the train: 5 to 7 crossings in a row, which is the one thing the archive measures as expensive in the field (42 minutes over two stops on 2026-09-07) and the one thing this model under-states. ⚠️ **No variant beat the shipped rule on both axes, and per session the seeker is a wash** — better on 2026-09-18 10:29, worse on 09-15 09:42 and 09-18 13:19. So the equilibrium seeker, the 45 A prior and both policies stay out, and the +2.7 % stays on the table with its price written down.
 
-⚠️ **What would settle it is not a better simulator.** It is one instrumented charge that deliberately touches 55 once and measures the recovery against a neighbouring session that did not.
+The historical proposal was one instrumented charge that touched the then-configured 55 °C release and measured its recovery against a neighbouring session that did not.
+
+The archive model at the current limits crosses 58 °C **0 times**, against **62** for its baseline, and delivers **999 Ah versus 1 040 Ah** over the same 2 196 minutes. Boundary-return checks use translated synthetic temperatures; this does not establish that the physical pack will behave identically at the higher limit.
 
 ## The numbers, and where each comes from
 
 |  | value | why |
 | --- | --- | --- |
-| `TARGET_C` | 54 °C | The setpoint, from Daniel: he watched the pack sit at 54 for a long time without touching 55 with the controller off, so the equilibrium exists. ⚠️ A reading of 54 means a true [54, 55), which is why nothing may RAISE from here and why the deadband is not applied at or above it. |
-| `REACTION_MIN` | 12 min | `HORIZON_MIN` renamed and aimed at 54 rather than 55. ⚠️ Still coupled to `RATE_WINDOW_MS`: it must cover the estimator's own lag (half the window) plus the descent. Every A1-feasible point in the sweep sits at 10 or 12. |
+| `TARGET_C` | 57 °C | One degree below the configured release. A reading of 57 means a true [57, 58), so nothing may raise from here and the deadband does not apply at or above it. |
+| `CLIFF_C` | 58 °C | The battery controller reports the true temperature from this reading; take the full permitted downward step. |
+| `REACTION_MIN` | 12 min | `HORIZON_MIN` renamed and aimed at the setpoint, one degree below the cliff. ⚠️ Still coupled to `RATE_WINDOW_MS`: it must cover the estimator's own lag (half the window) plus the descent. Every A1-feasible point in the sweep sits at 10 or 12. |
 | `AMPS_PER_KELVIN` | 2 A/K | **The gain.** ⚠️ Not a thermal model — it turns an error into a step, and its only job is to be small enough not to oscillate against the estimator's ~5 min lag. Chosen by the sweep below: the fewest crossings _and_ the least chatter of any feasible point. |
 | `MAX_STEP_A` | 15 A | ⚠️ **Not a preference.** Every feasible point in the sweep sits here, and capping at 5 A crosses the cliff on 28-30 of the 150 frozen plants against 16 — a proportional law that cannot move faster than the pack is a slower ratchet, not a gentler one. |
 | `MIN_STEP_A` | 1 A | The bike accepts 1 A, verified against the manual sheet. The dash's own dial moves in 5 A; the loop is finer than the dial on purpose. |
@@ -264,11 +273,13 @@ Against the rule this replaces — **24 crossings and 14 reversals** — the cho
 
 ## At the setpoint, a bound is not evidence of heating
 
+The measurements in this section used the historical 54/55 °C limits.
+
 ⚠️ **Without this the headline behaviour does not exist.** `bounded` is strictly positive by construction — it says only _"the reading did not move"_ — so feeding it into a headroom already clamped to at most 0 makes every tick at a reading of 54 a step down. A pack sitting perfectly still at 54 for fifteen minutes was still being ratcheted, and `NEAR_CEILING` fired **0 times in 6 770 ticks** of the frozen grid.
 
 That is #163's _"descend because it is stable"_ one level up, and this document argues against it two sections above. **Only a fitted slope can establish that a pack at the setpoint is heating.** With the fix, `NEAR_CEILING` fires **417 times in 6 770 ticks** — 417 of the 623 ticks at a reading of 54 — and the frozen grid's crossings are unchanged at 16.
 
-A pack past **55** is unaffected: that branch runs first and on temperature alone, needing no rate at all.
+A pack at or past **58 °C** is unaffected: that branch runs first and on temperature alone, needing no rate at all.
 
 ⚠️ **What no logged episode we hold can show.** There is no tick in any captured series where the reading is 54 _and_ the fitted slope is ≤ 0 — on 2026-08-08 the window still remembers the climb to 55, so the slope is positive and the rule correctly reduces. The `rate ≤ 0 at exactly 54` case is therefore asserted on a synthetic ring, and the honest statement is that the bike has not yet shown it. What the bike _has_ shown is the `bounded` case, which is the common one.
 
@@ -315,7 +326,7 @@ That is the whole safety posture, and it is what makes the feature bounded: **it
 
 ## What wakes this tile
 
-The charge tab's sentence — _"Warming towards 54 °C too fast to catch — easing the current down. Commanding 62 A."_ — is the Pi's own phrasing, fetched from `/charge-auto`. It is **never polled**: `ws.ts` heartbeats a full snapshot every 5 s, so a derive bound naively to a signal's identity would turn into a 0.2 Hz poll of an HTTP endpoint. The tile re-reads the endpoint on three edges and nothing else.
+The charge tab's sentence — _"Warming towards 57 °C too fast to catch — easing the current down. Commanding 62 A."_ — is the Pi's own phrasing, fetched from `/charge-auto`. It is **never polled**: `ws.ts` heartbeats a full snapshot every 5 s, so a derive bound naively to a signal's identity would turn into a 0.2 Hz poll of an HTTP endpoint. The tile re-reads the endpoint on three edges and nothing else.
 
 ⚠️ **The reason alone was enough for v1 and is not enough for this rule.** The rule #181 shipped changed reason almost every tick, so watching `charge_auto_reason` kept the whole sentence current for free. The setpoint rule does not: it sits in one reason — `CLOSING`, `SETTLED`, `NEAR_CEILING` — for many ticks while the commanded current moves 1-15 A on each one. Daniel found this on the road on 2026-09-10, the first DC sessions under it: the bike's current really was coming down and the tile still read "Commanding 62 A", with a page reload the only fix (issue #200). So the tile watches `charge_auto_target_a` as well, which `runTick` records after every command that lands.
 
@@ -327,7 +338,7 @@ The charge tab's sentence — _"Warming towards 54 °C too fast to catch — eas
 
 **Re-decided rather than blanked, and after the clears.** The enum has no "unknown" arm, so blanking would mean picking a constant and calling it a reading; a re-decide gives a sentence that is true at the instant it is recorded. It runs after the five clears so the verdict sees the emptied rings and the cleared stand-down rather than the session that just ended — `setMode` has done exactly this since #176, and like `setMode` it puts nothing on the bus: `decide()` only reads.
 
-⚠️ **What it records is what the controller WOULD decide, not what it did.** Leaving a session is unambiguous — no DC session, so `NOT_DC`, "Waiting for a DC fast charge." Entering one answers `NO_HISTORY` only when the mode is automatic, `batt_temp_hi` is present, plausible and fresh, the ceiling has arrived, **and the pack is under 54 °C**; a pack arriving at a rapid charger at 54 after a hot run — the case this controller exists for — answers `BLIND_DESCENT` instead, which is a `kind: "command"` verdict whose _reason_ is recorded while nothing is commanded. `scripts/check-charge-auto.ts` §19 pins its fixture below the setpoint for exactly that reason — and below the cliff at 55, where `HARD_CEILING` answers before this arm is reached at all.
+⚠️ **What it records is what the controller WOULD decide, not what it did.** Leaving a session is unambiguous — no DC session, so `NOT_DC`, "Waiting for a DC fast charge." Entering one answers `NO_HISTORY` only when the mode is automatic, `batt_temp_hi` is present, plausible and fresh, the ceiling has arrived, **and the pack is under 57 °C**; a pack arriving at a rapid charger at 57 after a hot run — the case this controller exists for — answers `BLIND_DESCENT` instead, which is a `kind: "command"` verdict whose _reason_ is recorded while nothing is commanded. `scripts/check-charge-auto.ts` §19 pins its fixture below the setpoint for exactly that reason — and below the cliff at 58, where `HARD_CEILING` answers before this arm is reached at all.
 
 ⚠️ **A side effect at boot, worth naming so nobody diagnoses it as a bug.** `context.lastSessionState` starts `null`, so the first `charge_manager_state` the controller ever sees is an edge. Since #204 that means a reason is recorded within a frame of subscribing instead of up to 60 s later — an improvement, and new behaviour.
 
@@ -349,7 +360,9 @@ Commands go through the existing `/vcu-write` `charge-current` action and nothin
 
 ## What the replay shows, and what it cannot
 
-Three real stops of 2026-09-07 (arrival temperature, ambient and SOC band all measured) × four plants — as fitted, half the cooling, twice the cooling, ambient +10 °C:
+The original three-stop results below used the historical 54/55 °C limits. With 57/58 °C, the same unmodified arrival temperatures, ambients and SOC bands across four plants give a worst time cost of **3.3 min**, a best saving of **3.8 min**, and **8/150** cliff crossings on the unchanged frozen grid (previously 15/150 at the old limits). These are model results, not live measurements. The unchanged grid now has 193 taper vetoes over 2 662 untapered ticks, 49 vetoes on 12 frozen plants and 743 pace holds.
+
+Historical result: three real stops of 2026-09-07 (arrival temperature, ambient and SOC band all measured) × four plants — as fitted, half the cooling, twice the cooling, ambient +10 °C:
 
 - **Never peaks above the do-nothing baseline. 12/12.**
 - **Never causes a crossing the baseline did not have. 12/12.**
@@ -358,7 +371,7 @@ Three real stops of 2026-09-07 (arrival temperature, ambient and SOC band all me
 
 ⚠️ **The limit, and it is not small.** The plant is the two-anchor model from one day, and the controller is designed precisely not to depend on it. So this shows the rule behaves across a 4× spread of cooling — the "works for one day's `b`" failure it exists to avoid — and it shows **nothing about the real bike**. Only a live charge does that.
 
-⚠️ **The replays alone could not see over-throttling at all.** Under the fitted constants, equilibrium at full current is `ambient + 83.7 K`, so every stop in the 2026-09-07 set is doomed to cross 55 °C whatever the controller does — which makes "throttled a charge it should have left alone" _unrepresentable_. Six mutations survived the check until two **cold plants** were added, on which full current never approaches the cliff and the right answer is to do nothing: the check now asserts zero cap events and no time cost on those. A third plant arrives hot on a cold day and cools, which is the only thing that exercises giving the current back.
+⚠️ **The replays alone could not see over-throttling at all.** Under the fitted constants, equilibrium at full current is `ambient + 83.7 K`, so a long enough stop in the 2026-09-07 conditions eventually reaches the cliff whatever the controller does — which makes "throttled a charge it should have left alone" _unrepresentable_. Six mutations survived the check until two **cold plants** were added, on which full current never approaches the cliff and the right answer is to do nothing: the check now asserts zero cap events and no time cost on those. A third plant arrives hot on a cold day and cools, which is the only thing that exercises giving the current back.
 
 ⚠️ **The 2026-09-09 episodes are OPEN-LOOP, and the check says so where they are used.** Replaying that day's logged `batt_temp_hi` shows what the rule would have _decided_ seeing that history — never what would have _happened_, because a different current changes the pack's trajectory and the log cannot say how. The plant grid is the closed-loop half. The two things they do settle are the two Daniel asked for: at 16:03:08, with the pack reading 50 and unmoved for 7.7 minutes, the rule gives current back rather than taking 5 A away; and seeded at the 45 A he found, three degrees below the setpoint, it climbs.
 

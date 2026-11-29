@@ -258,6 +258,12 @@ const CHECKS: SelfCheck[] = [
       "the broadcast frame decoders against frames captured 2026-08-02, plus three properties of the decoder set as a whole: that every id which decodes is in the kernel RX filter, that every emitted key is declared in the registry, and that no 1/0 flag carries a deadband big enough to swallow its own transitions",
   },
   {
+    script: "scripts/check-pack-temperature.ts",
+    covers:
+      "the configured 28/58 °C clamp boundaries, warning persistence and one-shot behavior, diagnostic values, " +
+      "and monitoring that leaves decoded temperatures unchanged",
+  },
+  {
     script: "scripts/check-can-receive.ts",
     covers:
       "the shared live RX dispatch: read/write consumption order, OBD fallback, kernel arrival stamps, ELOCK replies, both hub-mirror and broadcast decoding on 0x410, GPS clock delivery through a no-I/O spy, traffic qualification and the exact live filter list",
@@ -308,13 +314,13 @@ const CHECKS: SelfCheck[] = [
   {
     script: "scripts/check-charge-archive.ts",
     covers:
-      "the same controller against EVERY DC session on record rather than three hand-picked stops: that a reading " +
-      "coming back out of the 54 °C band is never read as permission to raise — 31 of the 50 charging crossings in " +
-      "the archive return 55 -> 54 inside a minute with ~50 A still flowing, which is the hottest cell's saw-tooth " +
+      "the same controller against every archived DC-session shape, translated to the configured target for " +
+      "boundary coverage: a return from that band is not permission to raise — 31 of 50 historical crossings " +
+      "returned 55 -> 54 inside a minute with ~50 A still flowing, which is the hottest cell's saw-tooth " +
       "and is how a train of crossings forms — asserted as a fixture and as a pinned count over 18 sessions x 60 " +
       "tick phases; and, on a two-node plant MEASURED from the same archive and run at both ends of its fitted " +
-      "constants, that the controller crosses 55 °C on no session more often than doing nothing and forms no " +
-      "train; that what it PAYS for that is bounded — it delivers 3.7 % LESS charge than letting the pack derate, " +
+      "constants, that the controller crosses its configured cliff on no session more often than doing nothing and forms no " +
+      "train; that the cost in delivered charge is bounded on the unshifted archive model, " +
       "and the bound is what stops that cost growing unnoticed — and that every session which stayed four degrees " +
       "below the setpoint was left entirely alone",
   },

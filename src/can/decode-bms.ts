@@ -25,8 +25,8 @@ export function decodeBmsFrame(id: number, data: Buffer): DecodedValue[] {
     // pack-temperature.ts resolves which source feeds batt_temp_lo/batt_temp_hi.
 
     // ⚠️ The size of that shift is NOT fixed, and assuming it is has already produced one
-    // false alarm. Under the config this decoder targets it is 0 below 35 °C, (true − 35)
-    // from 35 to 54, and 0 again from 55 up — where the VCU's own limp protection has to
+    // false alarm. Under the config this decoder targets it is 0 below 28 °C, (true − 28)
+    // from 28 to 57, and 0 again from 58 up — where the VCU's own thermal protection has to
     // see the truth. A constant 15 is the one thing it is NOT, and it is not even monotonic
     // in temperature: do not treat any particular difference as a health check.
     //
@@ -238,8 +238,8 @@ export function decodeBmsFrame(id: number, data: Buffer): DecodedValue[] {
       // declares three separate bytes, so the old decode silently paired two unrelated ones
       // and misreported a working clamp as "the offset is not applied".
 
-      // ⚠️ b6 is the PRE-gate amount, not "how much is being subtracted" — above 55 °C the
-      // gate opens and it reads (true − 35) while nothing at all is subtracted. So b5 and b6
+      // ⚠️ b6 is the PRE-gate amount, not "how much is being subtracted" — at/above 58 °C the
+      // gate opens and it reads (true − 28) while nothing at all is subtracted. So b5 and b6
       // mean "whatever the live config feeds those slots"; only b7 is the same quantity in
       // every config that has ever sent a long 0x660. The echo is not merely the same VALUE
       // as 0x200 b3, it is the same MEMORY, so a disagreement means a repointing error in
@@ -379,8 +379,8 @@ export const OFFSET_CONFIG_MIN_DLC = 5;
 // typo — every long 0x660 sent so far has been DLC 8, so the gap is untested in practice.
 export const CLAMP_INSTRUMENTATION_MIN_DLC = 8;
 
-// The only two values 0x660 b5 can hold under 15-bounded-clamp: the postprocessor builds
-// it as (((true_hi − 55) & 0xFF) / 128) × 255, truncated to one byte, so it is a byte of
+// The only two values 0x660 b5 can hold under the bounded clamp: the postprocessor builds
+// it as (((true_hi − release) & 0xFF) / 128) × 255, truncated to one byte, so it is a byte of
 // all ones or a byte of all zeroes and nothing else.
 //
 // That the divide truncates toward zero on unsigned bytes — the assumption the whole mask
@@ -396,13 +396,12 @@ export const CLAMP_GATE_OPEN = 0;
 
 // The two temperatures that bound the clamp, both in true °C.
 //
-// CLAMP_FLOOR_C is what the VCU is shown throughout the clamped band, chosen to sit just
-// under the 36 °C DC-charge derate knee. LIMP_MODE_TEMP_C is the VCU's LIMP_B_TEMP, and the
-// reason the clamp is bounded at all: at and above it the config reports the truth so that
-// the VCU's own thermal protection can still fire. Exported for the plausibility checks in
-// pack-temperature.ts, which need to know which regime a given true temperature implies.
-export const CLAMP_FLOOR_C = 35;
-export const LIMP_MODE_TEMP_C = 55;
+// CLAMP_FLOOR_C is the reported ceiling while the clamp is active. Despite its legacy name,
+// LIMP_MODE_TEMP_C is the battery controller's configured release, not a VCU calibration:
+// at and above it the true temperatures pass through. pack-temperature.ts uses both for
+// diagnostics only; temperature routing always uses the actual frame values.
+export const CLAMP_FLOOR_C = 28;
+export const LIMP_MODE_TEMP_C = 58;
 
 // 11 LMU modules: 1-4 have 8 cells enabled, 5-11 have 7 → 81 series positions,
 // matching the pack's 81s topology.

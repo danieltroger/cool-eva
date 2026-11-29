@@ -39,8 +39,8 @@ export const PLANT_CORNERS = [
 ];
 
 /**
- * What the pack draws once the reading reaches 55 and the BMS clamp releases, and until the
- * reading comes back to 54. Measured: the current collapses to ~19.5 A, and #280 found no
+ * Historical current once the clamp released at 55 °C, until the reading returned to 54 °C.
+ * Reused at CLIFF_C in this model. Measured: the current collapses to ~19.5 A, and #280 found no
  * hysteresis — it recovers a median +12 A the moment the reading returns.
  */
 const DERATED_A = 19.5;
@@ -67,7 +67,7 @@ export interface SessionRun {
   commands: number[];
   /** The same, with when each landed and whether it was a raise — what a property over ticks needs. */
   commandsAt: { atMs: number; amps: number; raised: boolean }[];
-  /** Closed loop only: the peak true temperature, and every crossing into a reading of 55. */
+  /** Closed loop only: the peak true temperature, and every crossing into a reading of CLIFF_C. */
   peakC: number;
   crossings: number;
   /** The longest run of crossings less than ten minutes apart — the train #280 is about. */
@@ -185,8 +185,8 @@ export function replayClosedLoop(
         samples.shift();
       }
     }
-    // The clamp releases at a true 55 and lets go when the reading is back at 54 — but not before
-    // it has held for the saw-tooth's own period. See DERATE_HOLD_MS.
+    // The clamp releases at CLIFF_C and lets go below it, after the historical saw-tooth's
+    // minimum period. See DERATE_HOLD_MS.
     if (reading >= CLIFF_C) {
       if (!derated) {
         derateStartedAtMs = nowMs;

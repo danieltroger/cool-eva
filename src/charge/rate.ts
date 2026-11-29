@@ -125,7 +125,7 @@ export function estimateHeatingRate(samples: TemperatureSample[], nowMs: number)
     // band that many degrees wide and cannot have moved faster. But the bound is on the MAGNITUDE,
     // and spending it as a heating rate charges a pack that did not rise for a climb it did not
     // make: at `distinct = 1` the smallest this arm can return is 0.1 K/min, which over
-    // REACTION_MIN is 1.2 K of phantom deficit and made the 54 °C setpoint unreachable from below.
+    // REACTION_MIN is 1.2 K of phantom deficit and made the setpoint unreachable from below.
     // A window whose net movement is zero or DOWNWARD is evidence of no heating, not of some.
     if (window[window.length - 1].celsius <= window[0].celsius) {
       return { kind: "not-rising" };

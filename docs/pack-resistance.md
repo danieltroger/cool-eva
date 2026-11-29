@@ -99,7 +99,7 @@ With no measurement **and** no `batt_temp_hi`, R is **65 mΩ** — the pooled me
 
 This is reachable on a real bike, not just in theory: `src/can/pack-temperature.ts` leaves `batt_temp_hi` **permanently unlogged** when `CUSTOM_BMS_CONFIG` is set and 0x660 never arrives. Before this change every dependent tile went dark in that configuration, silently.
 
-`batt_temp_hi_vcu` is deliberately **not** used as the fallback: under exactly that config it is the clamped view — a flat 35 °C through 35–54 °C — which the table would map to a confident 85 mΩ. A wrong number wearing the `modelled` label is worse than an admitted assumption.
+`batt_temp_hi_vcu` is deliberately **not** used as the fallback: under exactly that config it is the clamped view — a flat 28 °C through 28–57 °C — which the table would map to a confident cold-pack estimate. The historical 35 °C reported view mapped to 85 mΩ. A wrong number wearing the `modelled` label is worse than an admitted assumption.
 
 65 errs low against a cold pack. That understates heat on the informational tiles and is the conservative direction on the safety-relevant one: R enters `sagPerCellMv` as `I·R/81`, so too high an R inflates the sag and makes `restingMinCellMv` read optimistic.
 

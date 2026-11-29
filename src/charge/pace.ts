@@ -37,9 +37,9 @@ export interface PaceState {
 /**
  * Whether the estimator still cannot see what the last command did.
  *
- * ⚠️ The caller applies this BELOW THE SETPOINT ONLY. At or above it a reading of 54 can be a true
- * 54.99, so "the reading has not moved" is compatible with sitting a hundredth of a degree from the
- * cliff — and 2026-09-11 measured a pack at the 35 A floor at that reading still reaching 55.
+ * ⚠️ The caller applies this BELOW THE SETPOINT ONLY. A reading of 57 can be a true 57.99,
+ * so "the reading has not moved" is compatible with sitting a hundredth of a degree from the
+ * cliff. The earlier-limit measurements are preserved in the document below.
  * docs/charge-auto.md § "A move the estimator cannot see".
  */
 export function commandIsUnmeasured(state: PaceState): boolean {

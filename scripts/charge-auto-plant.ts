@@ -1,6 +1,7 @@
 import {
   CHARGE_MANAGER_STATE_DC,
   CLIFF_C,
+  TARGET_C,
   decideChargeCurrent,
   type ChargeAutoReason,
 } from "../src/charge/auto-curve.ts";
@@ -240,7 +241,7 @@ export const COLD_PLANTS = [
  */
 export const RECOVERY_PLANT = {
   name: "hot arrival on a cold day",
-  arrivalC: 54,
+  arrivalC: TARGET_C,
   ambientC: 10,
   cooling: COOLING_NOMINAL * 2,
 };

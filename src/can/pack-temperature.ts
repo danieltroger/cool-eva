@@ -218,9 +218,9 @@ function noteEchoAgreement(decoded: DecodedValue[]): void {
 //     error is the whole symptom, which is why it needs saying out loud.
 //   • 0 while the pack sits in the clamped band → the Divide operator is signed, so the gate
 //     never closes and the clamp never applies. Fails safe (the VCU sees the truth, and its
-//     55 °C limp protection works), but the derate relief the config exists for is not
-//     happening. It uses a band config 14 cannot produce, so this warning means "the gate
-//     failed to close" and never "you are on the old config" — the two stay separable.
+//     thermal protection works), but the derate relief the config exists for is not
+//     happening. This expects the current clamp: an older floor inside this band can also
+//     produce an open gate. The historical signatures are in docs/can-decode-findings.md.
 const CLAMP_GATE_FAULTS_BEFORE_WARNING = 3;
 
 // The gate a rounding Divide would emit throughout the clamped band: 2 × 255 truncated to a
@@ -264,7 +264,7 @@ function diagnoseNonMaskGate(gate: number): string {
     return (
       "That is what a ROUNDING Divide operator produces where the config assumes a truncating " +
       "one. The mask then drops bit 0 of the amount, so the temperature the VCU is shown is up " +
-      "to 1 °C off — check batt_temp_hi_vcu against 35 while the pack is in the clamped band."
+      `to 1 °C off — check batt_temp_hi_vcu against ${CLAMP_FLOOR_C} while the pack is in the clamped band.`
     );
   }
   return (
@@ -286,12 +286,13 @@ function noteClampGateRegime(gate: number, trueTemperatureHigh: number): void {
   console.warn(
     `bms: 0x660 b5 has been ${CLAMP_GATE_OPEN} for ${consecutiveOpenGatesInClampBand} consecutive ` +
       `frames with the pack at a true ${trueTemperatureHigh} °C — above the ${CLAMP_FLOOR_C} °C ` +
-      `clamp floor and below the ${LIMP_MODE_TEMP_C} °C limp threshold, so the gate should be ` +
+      `clamp floor and below the ${LIMP_MODE_TEMP_C} °C release, so the gate should be ` +
       `${CLAMP_GATE_CLOSED}. It is not closing, so nothing is being subtracted and the VCU is ` +
       "seeing the true temperature. " +
       "This fails SAFE — limp mode and every BMS protection still work — but the DC-charge derate " +
       "relief the config exists for is not happening. Likeliest cause: the postprocessor's Divide " +
-      "treats its operand as signed, so (true − 55) never yields a quotient of 1 below 55 °C."
+      `treats its operand as signed, so (true − ${LIMP_MODE_TEMP_C}) never yields a quotient of 1 ` +
+      `below ${LIMP_MODE_TEMP_C} °C.`
   );
 }
 
@@ -318,8 +319,9 @@ function notePackThermalFrame(frameLength: number): void {
       "0x200's temperature bytes are the VCU's LOWERED view, not the truth. Taking " +
       `batt_temp_lo/batt_temp_hi from 0x660. If 0x200 had already been flowing for ` +
       `${THERMAL_FRAME_WAIT_MS} ms when this frame arrived, the keys were briefly fed from 0x200 ` +
-      "and those rows are cold by whatever the live config subtracts — up to 19 °C under the " +
-      "bounded clamp, at a true 54 °C. Select the custom BMS configuration in Settings → Bike setup and restart."
+      "and those rows are cold by whatever the live config subtracts — up to " +
+      `${LIMP_MODE_TEMP_C - 1 - CLAMP_FLOOR_C} °C under the bounded clamp, at a true ` +
+      `${LIMP_MODE_TEMP_C - 1} °C. Select the custom BMS configuration in Settings → Bike setup and restart.`
   );
 }
 
