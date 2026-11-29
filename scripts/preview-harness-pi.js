@@ -179,7 +179,7 @@ window.fetch = function previewFetch(input, init) {
       keepAwake = null;
     } else {
       if (!GATE.safe) {
-        return json({ ok: false, message: GATE.blockers.join("; ") }, 409);
+        return json({ ok: false, message: "Park with the key on first." }, 409);
       }
       keepAwake = { remainingMs: Number(url.searchParams.get("minutes") ?? 90) * 60_000 };
     }

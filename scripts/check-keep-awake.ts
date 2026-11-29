@@ -31,7 +31,7 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion" |
     }
     return send(message);
   };
-  const durationMs = ending === "expiry" ? 180 : 10_000;
+  const durationMs = ending === "expiry" ? 180 : undefined;
   const controller = createKeepAwake({
     channel: () => bus.channel,
     gate: () =>
@@ -67,7 +67,11 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion" |
     const minutes = ending === "speed" ? 180 : ending === "motion" ? 30 : undefined;
     assert.equal((await controller.start(minutes)).ok, true, "opens both standard sessions");
     const status = controller.status();
-    assert(status && status.remainingMs > 0 && status.remainingMs <= durationMs, "reports remaining time");
+    const expectedDurationMs = durationMs ?? (minutes ?? 90) * 60_000;
+    assert(status && status.remainingMs > 0 && status.remainingMs <= expectedDurationMs, "reports remaining time");
+    if (minutes !== undefined) {
+      assert.equal(Math.ceil(status.remainingMs / 60_000), minutes, "selected minutes reach the hold");
+    }
     const competing = acquireBus("a competing read");
     assert(!competing.ok && competing.heldBy === "keep awake", "the hold excludes other bus users by name");
     await delay(ending === "send-error" ? 575 : 75);

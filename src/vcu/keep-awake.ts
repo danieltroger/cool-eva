@@ -53,7 +53,8 @@ async function start(context: Context, minutes: number): Promise<{ ok: boolean; 
   }
   const gate = context.options.gate();
   if (!gate.safe) {
-    return { ok: false, message: gate.blockers.join("; ") };
+    console.log("keep-awake: start refused by safety gate:", gate.blockers.join("; "));
+    return { ok: false, message: "Park with the key on first." };
   }
   if (context.options.chargePathLive()) {
     return { ok: false, message: "Unplug the bike before starting Keep awake." };
