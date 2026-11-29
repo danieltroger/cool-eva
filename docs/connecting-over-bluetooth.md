@@ -43,8 +43,6 @@ Stay within about 10 m of the bike.
 3. Paste the key into **Paste the Pi’s generated Bluetooth key** and tap **Connect this phone**.
 4. Allow Bluetooth if Bluefy asks, then pick the Pi’s dashboard service in the list. It may appear without a name, or as **Unnamed Pi** in the app. The encrypted welcome verifies the shared key.
 
-Next time you open the page, return to **More → Settings → Connections**, tap **Connect this phone** and choose the bike again. The key stays saved. If the link drops while this page remains open, it reconnects automatically.
-
 ### Chrome (Android)
 
 The same four steps, in Chrome. Android may ask for the **Nearby devices** permission (Location, on older Android versions) the first time — Chrome needs it to scan.

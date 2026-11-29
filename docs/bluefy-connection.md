@@ -10,6 +10,7 @@ The change restores explicit selection after a reload. Open **More → Settings 
 | --- | --- | --- |
 | #315, initial BLE dashboard | 2 November | Explicit selection, followed by GATT connection, notifications and authentication. |
 | #332, protocol 2 | 4 November | Changed authentication and required both ends to update. |
+| #371, remove the header Connect button | 8 November | Moved the only connection action to More → Settings → Connections → Connect this phone. |
 | #393, remove the origin restriction | 9 November | Removed connection gates; did not alter the protocol or GATT calls. |
 | #394, reuse the previously selected device | 9 November | Added `getDevices()` before connection-policy startup and adopted its single result without opening the chooser. |
 
@@ -19,9 +20,13 @@ A bike still running the code before #332 would be incompatible with the current
 
 ## Startup and retry findings
 
+Bluefy has included `Bluetooth.getDevices()` since version **3.0.0 (5 July 2020)**. Its [App Store version history](https://apps.apple.com/om/app/bluefy-web-ble-browser/id1492822055) says **“For developers: – New Bluetooth.getDevices() API method”**. With a stored key, #394 therefore ran its restore lookup in Bluefy too.
+
 Before the rollback, `store.connect()` explicitly started the connection policy only in the `finally` handler of `restoreDevice()`. A never-settling `getDevices()` promise bypasses that explicit start. **It does not prevent connection indefinitely:** the separately installed periodic tick opens a missing connection, and returning to the foreground does too. An initial synthetic test that suppressed intervals overstated this risk; repeating it with the real timers showed the recovery. This is not evidence for the reported failure.
 
-A single returned device became the selected device immediately. Subsequent **Connect** presses used `reconnect()` on that object. A stale or unusable remembered result therefore bypassed the chooser on every retry. The lookup did not filter its result by the dashboard service, either. This is a code-path observation, not a demonstrated Bluefy defect.
+The harmful case is a lookup that returns **exactly one remembered device that cannot finish connecting**. That device becomes the selection immediately. Every press of **Connect this phone** then calls `reconnect()` on the same object instead of opening the device list, and every reload selects it again. The lookup did not filter its result by the dashboard service, either. This defeats reloading and choosing again as a recovery route. The code establishes this failure path; whether it caused the reported phone failure remains unconfirmed.
+
+In that case, Settings alternates between **Connecting…** and a link-loss message while the header alternates between connecting and offline. The distinguishing observation is whether Bluefy's device list appeared when **Connect this phone** was pressed: this remembered-device loop never opens it. If the list appeared, #394 does not explain that attempt.
 
 `scripts/check-ble-browser.ts` installs a synthetic browser whose device lookup never settles and runs the real `store.connect()`, client handshake, server, stream and timers. It checks the rollback's contract: opening the page must not call that lookup, explicit selection must authenticate and receive telemetry, and reconnect after a radio disconnect must not reopen the chooser. Restoring #394 fails the no-lookup assertion. The existing BLE client checks continue to cover a browser with no `getDevices()` method. These checks validate the rollback, not the cause on a phone.
 
@@ -32,7 +37,7 @@ Sources below were opened and read on 29 November 2026. Public reports describe 
 | Call or behavior | Evidence and consequence |
 | --- | --- |
 | `requestDevice()` from a tap | The [Bluefy support guide](https://bluefy.app/guide.html) says **“Tap the Connect button on the website”**, then select the device. The restored flow follows that documented path. |
-| `getDevices()` and reachability | The [Chrome team's permitted-device connection sample](https://googlechrome.github.io/samples/web-bluetooth/watch-advertisements-and-connect.html) warns **“These devices may not be powered on or in range”** and waits for an advertisement before connecting. A permission result alone is not proof of a usable link. The reviewed Bluefy guide supplies no timeout or cross-relaunch guarantee for this API. |
+| `getDevices()` and reachability | The [Chrome team's permitted-device connection sample](https://googlechrome.github.io/samples/web-bluetooth/watch-advertisements-and-connect.html) warns **“These devices may not be powered on or in range”** and waits for an advertisement before connecting. A permission result alone is not proof of a usable link. |
 | `watchAdvertisements()` | Used by that Chrome sample; not called by this dashboard. Adding it would add another capability dependency, so the rollback uses the existing chooser instead. |
 | `forget()` | Not called by this dashboard. Clearing browser permissions is not needed for the rollback. |
 | Notifications | In [the first-hand Bluefy notification report](https://github.com/capacitor-community/bluetooth-le/issues/470), failures involve a wrapper library; a later reporter says **“After switching to the Web Bluetooth API directly, everything works on Bluefy (notifications included).”** This dashboard already uses the direct API and `addEventListener`. The report does not prove notifications always work. |
@@ -40,4 +45,4 @@ Sources below were opened and read on 29 November 2026. Public reports describe 
 | Reconnect and user activation | The chooser runs directly from the tap. Reconnect within an open page uses the already selected device, as before #394. There is no claim that a remembered result after a full reload is equivalent on every browser. |
 | MTU and sizes | The page writes frames of at most 180 bytes. The server sends at most `min(MTU − 5, 512)` bytes per notification. These limits did not change in #394 or after `31d80dc`. Synthetic MTU checks cannot verify the phone's negotiated MTU or long-write behavior. |
 
-The rollback is a conservative response to an unconfirmed regression, not proof that Bluefy lacks `getDevices()`. If explicit selection still fails on a phone, record whether the chooser appeared and the exact Bluetooth status shown in Settings. That distinguishes selection, version mismatch, notification failure and a missing authenticated welcome without guessing from the header alone.
+The rollback removes the remembered-device trap; the cause of the particular phone failure remains unconfirmed. If explicit selection still fails on a phone, record whether the chooser appeared and the exact Bluetooth status shown in Settings. That distinguishes selection, version mismatch, notification failure and a missing authenticated welcome without guessing from the header alone.
