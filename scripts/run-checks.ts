@@ -122,6 +122,10 @@ const CHECKS: SelfCheck[] = [
       "sweep makes both warnings print on every run — it was never ASSERTED, which is the gap this closes",
   },
   {
+    script: "scripts/check-bike-limits.ts",
+    covers: "the bike's uncapped two-temperature allowance and measured highest-cell voltage taper",
+  },
+  {
     script: "scripts/check-ble-browser.ts",
     covers:
       "real hosted restore with a stalled connect, the actual Connect action repicking the same device, authenticated telemetry and automatic same-page recovery",
