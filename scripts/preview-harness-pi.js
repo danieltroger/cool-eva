@@ -181,7 +181,7 @@ window.fetch = function previewFetch(input, init) {
       if (!GATE.safe) {
         return json({ ok: false, message: GATE.blockers.join("; ") }, 409);
       }
-      keepAwake = { remainingMs: 90 * 60_000 };
+      keepAwake = { remainingMs: Number(url.searchParams.get("minutes") ?? 90) * 60_000 };
     }
     return json({ ok: true, message: "", ...(keepAwake ? { keepAwake } : {}) });
   }

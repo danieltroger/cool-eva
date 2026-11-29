@@ -17,7 +17,7 @@ export async function handleKeepAwakeEndpoint(
     controller.stop();
     reply = { ok: true, message: "Keep awake stopped." };
   } else if (action === "start") {
-    reply = await controller.start();
+    reply = await controller.start(Number(url.searchParams.get("minutes") ?? 90));
     if (!reply.ok) {
       status = 409;
     }

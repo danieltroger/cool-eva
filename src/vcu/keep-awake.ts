@@ -7,7 +7,7 @@ import type { ServiceGateVerdict } from "./service-gate.ts";
 export function createKeepAwake(options: KeepAwakeOptions): KeepAwake {
   const context: Context = { options, hold: null };
   return {
-    start: () => start(context),
+    start: (minutes = 90) => start(context, minutes),
     stop: () => end(context, context.hold),
     status: () => context.hold && { remainingMs: remaining(context, context.hold) },
     handleCanFrame: (id, data) => context.hold?.client.handleFrame(id, data) ?? false,
@@ -19,7 +19,7 @@ export interface KeepAwakeStatus {
 }
 
 export interface KeepAwake {
-  start: () => Promise<{ ok: boolean; message: string }>;
+  start: (minutes?: number) => Promise<{ ok: boolean; message: string }>;
   stop: () => void;
   status: () => KeepAwakeStatus | null;
   handleCanFrame: (id: number, data: Buffer) => boolean;
@@ -37,6 +37,7 @@ interface Hold {
   client: VcuKwpClient;
   lease: BusLease;
   startedAt: number;
+  durationMs: number;
   lastA9ReplyAt: number;
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -46,7 +47,10 @@ interface Context {
   hold: Hold | null;
 }
 
-async function start(context: Context): Promise<{ ok: boolean; message: string }> {
+async function start(context: Context, minutes: number): Promise<{ ok: boolean; message: string }> {
+  if (![30, 90, 180].includes(minutes)) {
+    return { ok: false, message: "Choose 30, 90 or 180 minutes." };
+  }
   const gate = context.options.gate();
   if (!gate.safe) {
     return { ok: false, message: gate.blockers.join("; ") };
@@ -67,6 +71,7 @@ async function start(context: Context): Promise<{ ok: boolean; message: string }
     client: createVcuKwpClient(channel),
     lease: admission.lease,
     startedAt,
+    durationMs: context.options.durationMs ?? minutes * 60_000,
     lastA9ReplyAt: startedAt,
   };
   context.hold = hold;
@@ -107,7 +112,7 @@ async function tick(context: Context, hold: Hold, opening = false): Promise<bool
 }
 
 function remaining(context: Context, hold: Hold): number {
-  return Math.max(0, (context.options.durationMs ?? 90 * 60_000) - since(hold.startedAt));
+  return Math.max(0, hold.durationMs - since(hold.startedAt));
 }
 
 function end(context: Context, hold: Hold | null): void {

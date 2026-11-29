@@ -47,6 +47,9 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion" |
   });
   bus.channel.addListener("onMessage", message => controller.handleCanFrame(message.id, message.data));
   try {
+    for (const minutes of [0, 60, 181, NaN]) {
+      assert(!(await controller.start(minutes)).ok && bus.sentFrames.length === 0, "invalid duration sends nothing");
+    }
     const other = acquireBus("a synthetic read");
     assert(other.ok);
     try {
@@ -61,7 +64,8 @@ async function checkEnding(ending: "stop" | "expiry" | "send-error" | "motion" |
     chargePathLive = true;
     assert(!(await controller.start()).ok && busHeldBy() === null, "live charge path refuses start");
     chargePathLive = false;
-    assert.equal((await controller.start()).ok, true, "opens both standard sessions");
+    const minutes = ending === "speed" ? 180 : ending === "motion" ? 30 : undefined;
+    assert.equal((await controller.start(minutes)).ok, true, "opens both standard sessions");
     const status = controller.status();
     assert(status && status.remainingMs > 0 && status.remainingMs <= durationMs, "reports remaining time");
     const competing = acquireBus("a competing read");

@@ -309,7 +309,7 @@ A multi-frame reply does not arrive unless the tester answers the First Frame wi
 | `POST /vcu-write` | the only one that CHANGES anything — its own switch, `SERVICE_WRITE_ENABLED` |
 | `POST /lifetime-read` | components 51 and 52's freeze frames, and it parks the OBD poller to do it |
 | `POST /freeze-frame-read` | `0x18`, then `0x17` per listed component — ~30 exchanges, and it parks the poller for up to 12 s |
-| `POST /keep-awake?action=start` | standard diagnostic sessions and tester-present on A9 and A8 for up to 90 minutes; [Keep awake](keep-awake.md) |
+| `POST /keep-awake?action=start&minutes=90` | standard diagnostic sessions and tester-present on A9 and A8 for 30, 90 (default) or 180 minutes; [Keep awake](keep-awake.md) |
 
 ⚠️ The fifth landed with #226, which is the event the warning below was written in anticipation of. It is also the longest bus-touching action here and the only one whose length the BIKE decides, so it carries its own deadline rather than a fixed amount of work — [`docs/freeze-frame.md`](freeze-frame.md).
 

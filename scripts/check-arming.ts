@@ -113,6 +113,7 @@ for (const key of ["ArrowDown", "PageDown", "Tab", " "]) {
 console.log("\n5. the key: one control armed at a time, and no tap fires another");
 
 const ALL_KEYS = [
+  "keep-awake",
   CHARGE_CURRENT_KEY,
   CHARGE_SOC_LIMIT_KEY,
   CHARGE_STOP_KEY,
@@ -177,6 +178,7 @@ const EXPECTED_SITES = [
   "charge-soc-limit.js → performSocLimit",
   "charge-stop.js → performChargeStop",
   "freeze-frame-read.js → performFreezeFrameRead",
+  "keep-awake.js → performKeepAwake",
   "pi-actions.js → performCanRestart",
   "pi-actions.js → performUpdate",
   "settings-restart.js → performRestart",
@@ -230,7 +232,7 @@ check(
 );
 check(
   "the sites' keys resolved at all — everything reading back as an identifier would pass the one below in silence",
-  resolvedKeys.length === 7
+  resolvedKeys.length === 8
 );
 check(
   `⚠️  no two of the ${resolvedKeys.length} resolved firing sites refuse on the SAME key — two that did would each ` +
