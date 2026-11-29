@@ -1150,14 +1150,11 @@ What they mean depends on which BMS config is flashed. The VCU derates DC chargi
 | --- | --- |
 | `5-custom-p32b-vcu-offset` | a flat −15 °C. **RETIRED** — it broke charging. |
 | `11-full-conditional-offset` | a no-op: its postprocessor line never ran (verified over 1900 samples, 0x660 b3/b4 identical to 0x200). |
-| Current bike (read back 2026-11-22) | Reports at most **28 °C** below a true-high **58 °C** release; reports both true temperatures from that release. |
 | `14-signbit-clamp` | pinned the reported value at 35 °C for ANY true temperature above 35, and passed the true value through below it. **SUPERSEDED.** |
 | `15-bounded-clamp` | Archive behavior supports it being live since 2026-08-09; this is not a byte-level read-back. Below 35 °C it passes the truth through, from 35 to 54 °C it reports 35, and at **55 °C and above it reports the TRUTH again**. |
 | `17-bounded-clamp-33` | Changes only the two floor operands in 15, with the 55 °C release unchanged. [Flash status](bms-config.md#flash-status); [file, selected floor, hazards and read-back checklist](bms-config.md). |
 
-The older named configurations above and the measurements that follow are historical; the current bike uses the 28/58 °C limits above.
-
-Under the archived 15 configuration the difference `batt_temp_hi − batt_temp_hi_vcu` is 0 below 35 °C, `(true − 35)` from 35 to 54 °C, and 0 again from 55 °C up. **A constant 15 is the one thing it is NOT**, and it is not even monotonic in temperature. Do not treat any particular difference as a health check. See the guide for the [current limits](bms-config.md#clamp-behavior); these measurements describe archived configuration 15.
+Under the archived 15 configuration the difference `batt_temp_hi − batt_temp_hi_vcu` is 0 below 35 °C, `(true − 35)` from 35 to 54 °C, and 0 again from 55 °C up. **A constant 15 is the one thing it is NOT**, and it is not even monotonic in temperature. Do not treat any particular difference as a health check. See the guide for [17's selected floor](bms-config.md#clamp-behavior); these measurements describe archived configuration 15.
 
 **The upper bound exists because the VCU enters limp mode at 55 °C** (`LIMP_B_TEMP` = 55 in the A9 parameter block — put plainly: pinned at 35, the unbounded clamp does not delay that protection, it **disables** it). Not hypothetical: this bike's own log has the pack at a true 55 °C on 2026-08-08 13:45 UTC with `clamp_amount` = 20 and `batt_temp_hi_vcu` last logged at 35.
 

@@ -217,14 +217,14 @@ export const PLANTS = [
  * Cold days on which full current NEVER reaches the cliff, so the right answer is to do nothing.
  *
  * ⚠️ These exist because without them the check cannot see over-throttling AT ALL. Under the fitted
- * constants, equilibrium at full current is `ambient + 83.7 K`, so every stop in REPLAY_SESSIONS is
- * doomed to cross 55 °C whatever the controller does — and a controller that throttles a charge it
+ * constants, equilibrium at full current is `ambient + 83.7 K`, so a long enough stop in those
+ * conditions reaches CLIFF_C at full current — and a controller that throttles a charge it
  * should have left alone is then unrepresentable. Six mutations survived the check until these were
  * added. The approved plan asked for this case (#142 §3.7 item 7, "zero cap events and mean
  * commanded current = the ceiling") and it was dropped; this is it.
  *
- * The cooling needed is real, not contrived: holding 75 A under 55 °C wants `b > a·75²/(55 − amb)`,
- * which is 1.8× the fitted value at 5 °C ambient and 2.2× at 15 °C — plausible for a Swedish
+ * The cooling needed is real, not contrived: holding 75 A under CLIFF_C wants `b > a·75²/(CLIFF_C − amb)`,
+ * which at 58 °C is 1.7× the fitted value at 5 °C ambient and 2.1× at 15 °C — plausible for a Swedish
  * autumn, and absent at the 30-40 °C the constants were fitted at.
  */
 export const COLD_PLANTS = [

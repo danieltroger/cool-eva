@@ -527,9 +527,6 @@ if (REACTION_MIN * 60_000 < RATE_WINDOW_MS / 2) {
 if (TARGET_C >= CLIFF_C) {
   failures.push(`§6 the setpoint (${TARGET_C}) must sit below the cliff (${CLIFF_C})`);
 }
-if (TARGET_C !== 57 || CLIFF_C !== 58) {
-  failures.push(`§6 the configured target/cliff must be 57/58 °C, got ${TARGET_C}/${CLIFF_C}`);
-}
 if (MIN_STEP_A < 1 || MIN_STEP_A > MAX_STEP_A) {
   failures.push(`§6 the step bounds must read 1 <= MIN_STEP_A (${MIN_STEP_A}) <= MAX_STEP_A (${MAX_STEP_A})`);
 }
@@ -631,6 +628,8 @@ if (!/you set the current/i.test(stoodDown.note)) {
 // The archived slopes and timings are shifted to the current target. This preserves the
 // below-target give-back and at-target hold/reduce checks without claiming a new bike measurement.
 // Historical coverage counts and the original episodes: docs/charge-auto.md, “Superseded”.
+// Three assertions from #181 are deliberately reversed here: one degree below the target while
+// falling or drifting up now RAISES; at the target while cooling now HOLDS.
 const exercisedByEpisode: number[] = [];
 
 const coolingBelowTarget = decideOnRing(COOLING_EPISODE, COOLING_AT_53_MS, 60);

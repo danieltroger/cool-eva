@@ -4,9 +4,7 @@ Holds the pack under the thermal cliff during a DC fast charge by lowering the c
 
 ## Configured limits
 
-The battery controller configuration written and read back on **2026-11-22** reports at most **28 °C** until the hottest module reaches **58 °C**, then reports the true temperatures. Automatic DC charge control follows that configuration: **57 °C target, 58 °C cliff**. The monitor expects the same **28/58 °C** clamp boundaries. Tick, gain, floor current and guards are unchanged.
-
-Historical measurements and earlier-controller comparisons below retain the limits used when they were recorded. They are not measurements at the new limits. Boundary checks translate recorded temperature shapes by **+3 °C** to keep exercising the same behavior at 57/58 °C; the original archive stays unchanged.
+The battery controller configuration written and read back on **2026-11-22** reports at most **28 °C** until the hottest module reaches **58 °C**, then reports the true temperatures. Automatic DC charge control follows that configuration with a **57 °C target**, **58 °C cliff** and **28/58 °C** clamp monitoring.
 
 ## Stock BMS configuration
 
@@ -139,6 +137,8 @@ The span is measured **to now**, not to the newest sample: samples arrive only w
 
 ### And the give-back is still cautious at a reading of 53, on purpose
 
+The calculations and measurements in this subsection use the historical **54 °C target**.
+
 ⚠️ **A reading of 53 means [53, 54), and a pack at 53.9 cannot be told from one at 53.1.** So the give-back spends only what the silence has established **beyond** that half-degree: `(54 − T) − QUANTISATION_K − REACTION_MIN / t`, where `t` is how long the reading has been still — the same `1/t` substitution `blindStepAmps` makes. At a reading of 51 that clears zero after six minutes; at 53 it takes twenty-four.
 
 **Measured, and this is why it is not simply zero.** Without the half-degree term, DC2 takes three amps back from the floor with the pack at a true 53.9 — and then `NEAR_CEILING` holds that current for **thirty minutes** while the pack creeps 54.0 → 55.01, invisibly, because a whole-degree sensor cannot see a sub-degree climb. Peak 55.01 against 54.11 for the rule this replaces. With the term, DC2 gives back two amps, peaks at **54.70** and finishes **2 minutes sooner**. The same arithmetic on the bike rather than the plant: Daniel's hand-set 80 A at 14:47:54 took the pack from a reading of 53 to 55 in **109 seconds**, which is 0.018 K/min per amp of excess — so three amps over the equilibrium reaches the cliff in about twenty minutes.
@@ -225,9 +225,7 @@ _"Don't be too scared of hitting 55 every now and then — that gives faster sig
 
 **The hunch is directionally right and it is not shipped.** A bolder rule really does deliver more charge — up to **+2.7 %** pooled — and that is _after_ the model has charged it for every derate, so the crossings do pay for themselves on this evidence. What it buys them with is the train: 5 to 7 crossings in a row, which is the one thing the archive measures as expensive in the field (42 minutes over two stops on 2026-09-07) and the one thing this model under-states. ⚠️ **No variant beat the shipped rule on both axes, and per session the seeker is a wash** — better on 2026-09-18 10:29, worse on 09-15 09:42 and 09-18 13:19. So the equilibrium seeker, the 45 A prior and both policies stay out, and the +2.7 % stays on the table with its price written down.
 
-The historical proposal was one instrumented charge that touched the then-configured 55 °C release and measured its recovery against a neighbouring session that did not.
-
-The archive model at the current limits crosses 58 °C **0 times**, against **62** for its baseline, and delivers **999 Ah versus 1 040 Ah** over the same 2 196 minutes. Boundary-return checks use translated synthetic temperatures; this does not establish that the physical pack will behave identically at the higher limit.
+⚠️ **What would settle it is not a better simulator.** It is one instrumented charge that deliberately touches 58 once and measures the recovery against a neighbouring session that did not.
 
 ## The numbers, and where each comes from
 
