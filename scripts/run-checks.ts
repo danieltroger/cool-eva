@@ -122,6 +122,11 @@ const CHECKS: SelfCheck[] = [
       "sweep makes both warnings print on every run — it was never ASSERTED, which is the gap this closes",
   },
   {
+    script: "scripts/check-ble-browser.ts",
+    covers:
+      "real hosted dashboard startup despite a never-settling getDevices API, explicit device selection, authenticated live telemetry and automatic same-page reconnect without reopening the chooser",
+  },
+  {
     script: "scripts/check-ble-client.ts",
     covers:
       "the actual browser/server link: normalized CSPRNG keys, production HELLO replay, advisory recovery without re-entering the key, same-radio service restart and fresh read/write chains, authenticated download liveness and request inactivity cleanup without POST replay",
