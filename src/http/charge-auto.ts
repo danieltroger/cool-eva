@@ -13,8 +13,7 @@ import type { ChargeAutoMode, ChargeAutoState, ChargeAutomatic } from "../charge
 //
 // ⚠️ POST wants CHARGE_AUTO_HEADER for the reason src/http/fan.ts spells out at length: no CORS
 // headers, no auth, so a custom header name is what forces a preflight this server never answers.
-// And switching to `off` does not undo a current already commanded — the setting is transient and
-// the rider takes it back on the bike's own dial. docs/charge-auto.md.
+// Switching off writes the rider's ceiling once, then leaves this charge alone. docs/charge-auto.md.
 
 /** The header a POST must carry. Its own value, so a caller built for another endpoint cannot reach this. */
 export const CHARGE_AUTO_HEADER = "x-cool-eva";

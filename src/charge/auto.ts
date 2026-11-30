@@ -5,25 +5,18 @@ import { RATE_WINDOW_MS, type TemperatureSample } from "./rate.ts";
 import { isSocPlausible, SOC_WINDOW_MS, type SocSample } from "./soc.ts";
 import {
   CHARGE_AUTO_REASON,
+  CHARGE_MANAGER_STATE_DC,
   type ChargeAutoDecision,
   type ChargeAutoInput,
   type ChargeAutoReason,
 } from "./auto-curve.ts";
 import { temperatureHold } from "./limits/temperature-hold.ts";
+import { composeLimits, type ChargeLimitId } from "./limits/compose.ts";
+import { chargeReading, readChargeLimits } from "./readings.ts";
+import { startFuseWatch, updateFuseWatch, type FuseWatch } from "./fuse-watch.ts";
 
-// The half of the automatic charge controller that touches the world: it reads five signals off the
-// bus, hands them to the pure rule in ./auto-curve.ts, and sends the answer through the write
-// runner. Nothing here decides a current — that is all next door, so it can be replayed.
-//
-// ⚠️ ONE TRANSMIT PATH. Commands go through the existing `/vcu-write` `charge-current` action, so
-// they inherit every lock it has: SERVICE_WRITE_ENABLED, the bus lease, the live-session check, the
-// opcode and ceiling chosen from the live bus, and a line in the audit journal per command. A
-// consequence worth stating: on a Pi that has not opted into writes this controller is INERT, and
-// that is correct.
-//
-// ⚠️ AUTOMATIC IS THE DEFAULT and the mode is in memory only, exactly as src/fan/auto.ts holds its
-// own: the Pi loses power with the bike's 12 V rail, so "off until the bike is switched off" is what
-// not persisting already means.
+// All commands use the existing charge-current write gates and audit path.
+// Applicability, per-charge memory and echo constraints: docs/charge-auto.md.
 
 /** How often the rule is re-evaluated. */
 export const AUTO_TICK_MS = 60_000;
@@ -39,6 +32,7 @@ export interface ChargeAutoState {
   reason: ChargeAutoReason;
   /** What it last commanded this session, or null. */
   commandedAmps: number | null;
+  riderCeilingAmps?: number | null;
 }
 
 /** What the controller needs from the write runner, narrowed to the one action it uses. */
@@ -52,27 +46,17 @@ export type ChargeCommandOrigin = "manual" | "automatic";
 export interface ChargeAutomaticOptions {
   /** Whether the controller may act at all — `CHARGE_AUTO_ENABLED`, read once in src/index.ts. */
   enabled?: boolean;
+  customBmsConfigurationFlashed?: boolean;
+  coolantProbesEnabled?: boolean;
+  radiatorFanEnabled?: boolean;
 }
 
 export interface ChargeAutomatic {
   state: () => ChargeAutoState;
   /** Switches the controller on or off from the dashboard. In memory only. */
   setMode: (mode: ChargeAutoMode) => void;
-  /**
-   * Told about EVERY charge current this Pi is about to put on the bus, and where it came from.
-   *
-   * ⚠️ Called BEFORE the frames are sent, not after, and that ordering is the whole fix: the bike
-   * answers our `0x120` commit with its own `0x121` within ~3-10 ms, well inside the two `await`s
-   * `sendChargeCommand` takes, so a value recorded afterwards arrives after the echo has already
-   * stood the controller down. Measured 2026-09-09: reason RIDER at .961, the send's own stamp at
-   * .964. A hand-set current still stands down; an automatic one only records the number.
-   *
-   * ⚠️ THE PRICE of being early: this also fires for a command whose frames then fail to transmit.
-   * For a hand-set one that stands the controller down anyway — safe, because the rider did ask.
-   * For an automatic one it leaves `lastSentAmps` holding a value that never reached the bus, so a
-   * rider dialling to exactly that number would be read as our echo and ignored. Narrow, and the
-   * safe alternative — recording it later — is the bug this exists to fix.
-   */
+  // Before transmit: the exact echo can arrive inside the write's awaits. A manual write sets
+  // the ceiling now; its re-decision waits for the regular tick because the bus lease is held.
   noteChargeCurrentOutgoing: (amps: number, origin: ChargeCommandOrigin) => void;
   /** Stops the loop and unsubscribes. Called from index.ts's shutdown. */
   stop: () => void;
@@ -93,7 +77,7 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     record("charge_auto_mode", CHARGE_AUTO_MODE_CODE.off);
     record("charge_auto_reason", CHARGE_AUTO_REASON.DISABLED);
     return {
-      state: () => ({ mode: "off", reason: CHARGE_AUTO_REASON.DISABLED, commandedAmps: null }),
+      state: () => ({ mode: "off", reason: CHARGE_AUTO_REASON.DISABLED, commandedAmps: null, riderCeilingAmps: null }),
       setMode: () =>
         console.warn(
           "charge-auto: ignoring a mode change — automatic current reduction is not allowed in Settings → Charging"
@@ -109,7 +93,12 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     lastCommand: null,
     temperatureHoldAmps: null,
     lastSentAmps: null,
-    riderOverride: false,
+    options,
+    riderCeilingAmps: null,
+    commandInForceAmps: null,
+    offWritePending: false,
+    fuseWatch: options.customBmsConfigurationFlashed ? startFuseWatch() : null,
+    faultState: "",
     samples: [],
     socSamples: [],
     // Decided here because this is the instant the listener starts; `rememberSoc` says why it
@@ -129,14 +118,6 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     if (changed["soc"] !== undefined) {
       rememberSoc(context, changed["soc"].value);
     }
-    // ⚠️ ONLY a setpoint that is NOT the one we asked for is the rider. The bike answers our own
-    // `0x120` commit with a `0x121` carrying the amps we just commanded, so on 2026-09-09 every one
-    // of our commands stood the controller down — 5 of 6 automatic commands in one session, each
-    // 1 ms after its own echo, and Daniel had to tap "take the current back" six times.
-    const observed = changed["dc_charge_limit_selected_a"];
-    if (observed !== undefined && isRiderSetpoint(context, observed.value)) {
-      standDown(context);
-    }
     // ⚠️ Reset on ENTERING a DC session as well as leaving one. Resetting only on exit leaves the
     // ring full of temperatures from the ride in — a hot pack cooling on the way to the charger
     // reads as a falling rate, and the first tick of the new charge decides on it.
@@ -144,6 +125,23 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     if (session !== undefined && session.value !== context.lastSessionState) {
       context.lastSessionState = session.value;
       forgetSession(context);
+    } else {
+      const observed = changed["dc_charge_limit_selected_a"];
+      if (
+        observed !== undefined &&
+        observed.value >= 1 &&
+        observed.value <= (latestValue("fast_dc_limit_max_a") ?? 0) &&
+        chargeReading("dc_charge_limit_selected_a").fault === null
+      ) {
+        context.commandInForceAmps = observed.value;
+        if (isRiderSetpoint(context, observed.value)) {
+          context.riderCeilingAmps = observed.value;
+          void runTick(context);
+        }
+      }
+    }
+    if (context.fuseWatch !== null && (changed["pack_a"] !== undefined || session !== undefined)) {
+      updateFuseWatch(context.fuseWatch, commandInForce(context));
     }
   });
   context.timer = setInterval(() => void runTick(context), AUTO_TICK_MS);
@@ -152,25 +150,19 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
   return {
     state: () => stateOf(context),
     setMode: mode => {
+      context.offWritePending = mode === "off" && context.mode !== "off";
       context.mode = mode;
-      // Switching back to automatic is an explicit "you take it again", so it clears a stand-down.
-      if (mode === "automatic") {
-        context.riderOverride = false;
-      }
       publishMode(context);
-      // ⚠️ Re-decide NOW rather than waiting up to a tick, so the page shows what the controller
-      // will do instead of last minute's reason — otherwise "Take the current back" stays on screen
-      // for a minute after it has been taken back. src/fan/auto.ts re-evaluates on the same edge and
-      // COMMANDS there; this deliberately does not, because a mode change should put nothing on the
-      // bus. `decide()` only reads signals and returns a verdict.
       setReason(context, decide(context).reason);
+      if (context.offWritePending) {
+        void runTick(context);
+      }
       console.warn(`charge-auto: mode set to ${mode}`);
     },
     noteChargeCurrentOutgoing: (amps, origin) => {
       context.lastSentAmps = amps;
       if (origin === "manual") {
-        standDown(context);
-        console.warn("charge-auto: a charge current was set by hand — standing down for this charge");
+        context.riderCeilingAmps = amps;
       }
     },
     stop: () => {
@@ -188,19 +180,17 @@ interface AutoContext {
   sink: ChargeCommandSink;
   mode: ChargeAutoMode;
   reason: ChargeAutoReason;
-  /**
-   * The last command this controller landed this session — the amps AND when — or null.
-   *
-   * ⚠️ ONE FIELD, because they are one fact and the rule needs both: `./auto-curve.ts` steps from
-   * the amps and `./pace.ts` measures the estimator's staleness against the instant. Held apart,
-   * deleting the line that stamped the instant left every check green while the pace silently
-   * stopped engaging on the bike — caught in review, and made unrepresentable here instead.
-   */
+  // Amps and their monotonic command instant are one fact: pace.ts needs both.
   lastCommand: { amps: number; atMs: number } | null;
   temperatureHoldAmps: number | null;
   /** The last current this Pi put on the bus, automatic or hand-set. The echo test compares to it. */
   lastSentAmps: number | null;
-  riderOverride: boolean;
+  options: ChargeAutomaticOptions;
+  riderCeilingAmps: number | null;
+  commandInForceAmps: number | null;
+  offWritePending: boolean;
+  fuseWatch: FuseWatch | null;
+  faultState: string;
   samples: TemperatureSample[];
   socSamples: SocSample[];
   /** Whether the next SOC reading kept would be this process's first, and so not a crossing. */
@@ -224,6 +214,7 @@ async function runTick(context: AutoContext): Promise<void> {
     return;
   }
   context.inFlight = true;
+  context.offWritePending = false;
   try {
     const outcome = await context.sink.commandChargeCurrent(decision.amps);
     if (outcome.succeeded) {
@@ -233,7 +224,10 @@ async function runTick(context: AutoContext): Promise<void> {
       // `commandedAmps ?? ceiling`) and `stepTo` clamps to it, so with nothing commanded yet the
       // move can only have been downwards.
       context.lastCommand = { amps: decision.amps, atMs: monotonicNow() };
-      context.temperatureHoldAmps = decision.amps;
+      context.commandInForceAmps = decision.amps;
+      if (decision.holdAmps !== undefined) {
+        context.temperatureHoldAmps = decision.holdAmps;
+      }
       record("charge_auto_target_a", decision.amps);
     } else {
       // Not swallowed: a refused command means the bike is not where the rule thought it was, and
@@ -248,30 +242,79 @@ async function runTick(context: AutoContext): Promise<void> {
 }
 
 /** Reads the bus and asks the pure rule. Separate so the reading is visible next to the decision. */
-function decide(context: AutoContext): ChargeAutoDecision {
-  const packTemperatureC = latestValue("batt_temp_hi");
+function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number | null } {
+  const modified = context.fuseWatch !== null;
+  const packTemperatureC = modified ? chargeReading("batt_temp_hi").value : latestValue("batt_temp_hi");
+  const ceiling = modified ? chargeReading("fast_dc_limit_max_a").value : latestValue("fast_dc_limit_max_a");
   const input: ChargeAutoInput = {
     enabled: context.mode === "automatic",
     packTemperatureC,
     packTemperatureAgeMs: ageMs("batt_temp_hi"),
-    packTemperaturePlausible: isPackTemperaturePlausible(packTemperatureC),
+    packTemperaturePlausible: modified ? packTemperatureC !== null : isPackTemperaturePlausible(packTemperatureC),
     chargeManagerState: latestValue("charge_manager_state"),
     chargeManagerStateAgeMs: ageMs("charge_manager_state"),
-    ceilingAmps: latestValue("fast_dc_limit_max_a"),
-    commandedAmps: context.lastCommand?.amps ?? null,
-    riderOverride: context.riderOverride,
+    ceilingAmps: ceiling,
+    commandedAmps: modified
+      ? commandInForce(context)
+      : (context.commandInForceAmps ?? context.lastCommand?.amps ?? null),
+    riderOverride: false,
     samples: context.samples,
-    socPercent: latestValue("soc"),
+    socPercent: modified ? chargeReading("soc").value : latestValue("soc"),
     socAgeMs: ageMs("soc"),
     socSamples: context.socSamples,
     // ⚠️ What the VEHICLE asks the station for, not what flows: `0x615` b2 leads the delivered
     // current by 0.03-2.40 s in all eight captured ramps (docs/charge-manager.md), and it is the
     // signal the pack's own taper moves. `pack_a` would answer the same question later and noisier.
-    requestedAmps: latestValue("fast_dc_target_a"),
+    requestedAmps: modified ? chargeReading("fast_dc_target_a").value : latestValue("fast_dc_target_a"),
     lastCommandAtMs: context.lastCommand?.atMs ?? null,
     nowMs: monotonicNow(),
   };
-  return temperatureHold(input, context.temperatureHoldAmps).decision;
+  const hold = temperatureHold(input, context.temperatureHoldAmps);
+  if (context.mode === "off") {
+    return context.offWritePending &&
+      chargeReading("charge_manager_state").value === CHARGE_MANAGER_STATE_DC &&
+      ceiling !== null &&
+      ceiling >= 1
+      ? {
+          kind: "command",
+          amps: Math.min(ceiling, context.riderCeilingAmps ?? ceiling),
+          reason: CHARGE_AUTO_REASON.DISABLED,
+        }
+      : { kind: "hold", reason: CHARGE_AUTO_REASON.DISABLED };
+  }
+  if (context.fuseWatch === null) {
+    return { ...hold.decision, holdAmps: hold.amps };
+  }
+  if (chargeReading("charge_manager_state").value !== CHARGE_MANAGER_STATE_DC) {
+    return { kind: "hold", reason: CHARGE_AUTO_REASON.NOT_DC };
+  }
+  if (ceiling === null || ceiling < 1) {
+    return { kind: "hold", reason: CHARGE_AUTO_REASON.NO_CEILING };
+  }
+  const fuse = updateFuseWatch(context.fuseWatch, commandInForce(context));
+  record("charge_fuse_allowance_a", fuse.amps);
+  const { limits, faults } = readChargeLimits(
+    ceiling,
+    context.riderCeilingAmps ?? ceiling,
+    hold,
+    fuse,
+    context.options
+  );
+  const faultState = faults.join("; ");
+  if (faultState !== context.faultState) {
+    console.warn(`charge-auto: limit fallbacks ${faultState || "cleared"}`);
+    context.faultState = faultState;
+  }
+  const minimum = composeLimits(limits);
+  record("charge_request_limit", CHARGE_REQUEST_LIMIT_IDS.indexOf(minimum.bindingId));
+  const inForce = commandInForce(context);
+  let amps = Math.max(1, Math.min(ceiling, Math.floor(minimum.amps)));
+  if (faults.length > 0) {
+    amps = Math.min(amps, inForce);
+  }
+  return amps === inForce
+    ? { kind: "hold", reason: hold.decision.reason }
+    : { kind: "command", amps, reason: hold.decision.reason, holdAmps: hold.amps };
 }
 
 function remember(context: AutoContext, celsius: number): void {
@@ -293,21 +336,8 @@ function remember(context: AutoContext, celsius: number): void {
   }
 }
 
-/**
- * The SOC ring, trimmed the same way the temperature ring is.
- *
- * ⚠️ NO ANCHOR kept here, unlike `remember` above. src/charge/soc.ts § estimateSocRate says why.
- *
- * ⚠️ EVERY SAMPLE IS A CROSSING INSTANT, and the lower bound rests on it: `record()` notifies only
- * when the value moved, so a sample exists at the moment the reading BECAME that value. What is not
- * a crossing is the first reading after there was nothing usable to compare against — kept out of
- * the ring only by the CAN channel having recorded a plausible `soc` before this controller
- * subscribes, which nothing enforces (src/index.ts, docs/dc-taper.md). So this says so rather than
- * guarding: the sample is still kept, the first rate may over-state by one whole point, and the
- * journal carries the line that explains it. Not re-armed by `forgetSession` — an emptied ring
- * refills from changes. ⚠️ Nor by a LATER implausible reading, which leaves the same hole in the
- * middle of a session: bounded by the same whole point, unguarded, and named in docs/dc-taper.md.
- */
+// SOC samples must be crossings. The startup and invalid-reading holes are in
+// docs/dc-taper.md, "The first SOC sample, and why it is a crossing".
 function rememberSoc(context: AutoContext, percent: number): void {
   if (!isSocPlausible(percent)) {
     console.warn(`charge-auto: ignoring an implausible SOC of ${percent} %`);
@@ -333,82 +363,33 @@ function rememberSoc(context: AutoContext, percent: number): void {
   }
 }
 
-/**
- * A session that ended takes the controller's memory with it.
- *
- * ⚠️ Including `riderOverride`: standing down is for the rest of THIS charge, not for ever. And
- * including the ring — a rate measured across an unplug is a rate across two different situations.
- *
- * ⚠️ The REASON is memory too, and forgetting it was #204: the four fields above were cleared and
- * the sentence was not, so between the unplug and the next 60 s tick /charge-auto answered with
- * the last session's reason over `commandedAmps: null`. Re-decided rather than blanked — the enum
- * has no "unknown" arm — and AFTER the clears, so the verdict sees the emptied rings and the
- * cleared stand-down rather than the session that just ended. Nothing reaches the bus: `decide()`
- * only reads, exactly as `setMode` re-decides without commanding. docs/charge-auto.md.
- */
+// Rings never cross an unplug. The reason is re-decided too (#204); no boundary writes.
 function forgetSession(context: AutoContext): void {
   context.lastCommand = null;
   context.temperatureHoldAmps = null;
   context.lastSentAmps = null;
-  context.riderOverride = false;
+  context.commandInForceAmps = null;
+  if (context.lastSessionState === CHARGE_MANAGER_STATE_DC) {
+    context.mode = "automatic";
+    context.riderCeilingAmps = null;
+    context.offWritePending = false;
+    publishMode(context);
+  }
   context.samples.length = 0;
   context.socSamples.length = 0;
   setReason(context, decide(context).reason);
 }
 
-/**
- * Whether an observed setpoint is the rider rather than the bike answering our own command.
- *
- * ⚠️ Equality is safe because it is EXACT: across 21 matched sends on 2026-09-09 the echoed byte
- * was identical to the commanded one every time, including 44 A, off the dash's own 5 A grid.
- *
- * ⚠️ A setpoint equal to the CEILING never stands the controller down — unconditionally, because
- * the one case that would qualify it is already the equality above. The cost, and the 2026-09-09
- * teardown event it is derived from: docs/charge-auto.md § "Taking it back".
- */
+// Byte-identical echoes were measured in 21/21 sends; see docs/charge-auto.md, "Taking it back".
 function isRiderSetpoint(context: AutoContext, observedAmps: number): boolean {
-  if (context.lastSentAmps !== null && observedAmps === context.lastSentAmps) {
-    return false;
-  }
-  const ceiling = latestValue("fast_dc_limit_max_a");
-  if (ceiling !== null && observedAmps === ceiling) {
-    return false;
-  }
-  return true;
+  return observedAmps !== context.lastSentAmps;
 }
 
-/**
- * Publishes the EFFECTIVE mode, not the requested one.
- *
- * ⚠️ `CHARGE_AUTO_ENABLED=0` pins the mode off, so recording `context.mode` made the signal say
- * `automatic` while /charge-auto said `off` — two sources of truth for one fact, and the ride log
- * would have carried the wrong one. src/fan/auto.ts publishes through one helper for the same reason.
- */
 function publishMode(context: AutoContext): void {
   record("charge_auto_mode", CHARGE_AUTO_MODE_CODE[stateOf(context).mode]);
 }
 
-/**
- * Stands the controller down and says so IMMEDIATELY.
- *
- * ⚠️ The reason has to move with the flag. Setting only the flag left `reason` stale until the next
- * tick, so for up to a minute after the rider set a current the charge tab still offered "switch
- * off" — the two-tap trap, in the exact window it is supposed to be gone from.
- */
-function standDown(context: AutoContext): void {
-  context.riderOverride = true;
-  setReason(context, CHARGE_AUTO_REASON.RIDER);
-}
-
-/**
- * The reason the controller holds and the reason on the wire, moved together.
- *
- * ⚠️ One helper because they are one fact with two readers: /charge-auto answers from `state()`
- * and the dashboard binds to `charge_auto_reason`. Every place that has ever set one and
- * forgotten the other left the two disagreeing — which is #204 exactly. `publishMode` above is
- * the same argument for the mode. (Every place WITH A CONTEXT, that is: the disabled-controller
- * branch in startChargeAutomatic has none yet and records the reason directly.)
- */
+// Keep the HTTP state and ride-log reason together (#204).
 function setReason(context: AutoContext, reason: ChargeAutoReason): void {
   context.reason = reason;
   record("charge_auto_reason", reason);
@@ -419,5 +400,25 @@ function stateOf(context: AutoContext): ChargeAutoState {
     mode: context.mode,
     reason: context.reason,
     commandedAmps: context.lastCommand?.amps ?? null,
+    riderCeilingAmps: context.riderCeilingAmps ?? latestValue("fast_dc_limit_max_a"),
   };
 }
+
+function commandInForce(context: AutoContext): number {
+  return Math.max(
+    1,
+    context.commandInForceAmps ??
+      chargeReading("dc_charge_limit_selected_a").value ??
+      latestValue("fast_dc_limit_max_a") ??
+      1
+  );
+}
+
+export const CHARGE_REQUEST_LIMIT_IDS: readonly ChargeLimitId[] = [
+  "riderCeiling",
+  "tooHot",
+  "heat",
+  "plating",
+  "fuse",
+  "temperatureHold",
+];

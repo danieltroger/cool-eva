@@ -56,7 +56,6 @@ import {
   SEPTEMBER_13_SOC,
   SEPTEMBER_13_TICKS,
 } from "./charge-auto-episode.ts";
-import { REASON_RIDER, toggleAction } from "../public/views/charge-auto.js";
 import { CHARGE_AUTO_REASON_TEXT } from "../src/http/charge-auto.ts";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
@@ -581,53 +580,6 @@ for (const code of Object.keys(CHARGE_AUTO_REASON_TEXT)) {
   }
 }
 
-// ── §9 taking the controller back is ONE tap ───────────────────────────────
-//
-// ⚠️ While stood down the effective mode is still `automatic`, so a plain on/off toggle reads
-// "Switch off for this charge" — the opposite of what the rider wants — and taking it back means
-// tapping off and then on, two taps through a label that says the wrong thing. All three states are
-// asserted, because the middle one is the whole point and the other two are what it must not break.
-/** Any floor; the sentence is what is under test, not the number in it. */
-const FLOOR_FOR_TEXT = 35;
-
-const RETAKE_CASES = [
-  { name: "stood down by the rider", mode: "automatic" as const, reason: CHARGE_AUTO_REASON.RIDER, posts: "automatic" },
-  { name: "running normally", mode: "automatic" as const, reason: CHARGE_AUTO_REASON.CLOSING, posts: "off" },
-  { name: "switched off", mode: "off" as const, reason: CHARGE_AUTO_REASON.DISABLED, posts: "automatic" },
-];
-// ⚠️ FIRST: the page cannot import the enum (no build step), so it keeps a hand-copied `4`. Feeding
-// that same constant in as the input would assert it against itself — set it to 12 and every other
-// assertion here stays green while the feature is silently dead on the bike.
-if (REASON_RIDER !== CHARGE_AUTO_REASON.RIDER) {
-  failures.push(
-    `§9 public/views/charge-auto.js's REASON_RIDER is ${REASON_RIDER}, but CHARGE_AUTO_REASON.RIDER is ` +
-      `${CHARGE_AUTO_REASON.RIDER} — the page would never offer to take the controller back`
-  );
-}
-const labels = new Set<string>();
-for (const retake of RETAKE_CASES) {
-  const action = toggleAction(retake.mode, retake.reason, FLOOR_FOR_TEXT);
-  labels.add(action.label);
-  if (action.mode !== retake.posts) {
-    failures.push(`§9 ${retake.name}: the button POSTs mode=${action.mode}, expected ${retake.posts}`);
-  }
-  if (action.note.length === 0) {
-    failures.push(`§9 ${retake.name}: no sentence under the button saying what it will do`);
-  }
-}
-if (labels.size !== RETAKE_CASES.length) {
-  failures.push(
-    `§9 the three states share ${RETAKE_CASES.length - labels.size + 1} label(s) — a rider stood down would be ` +
-      `offered the same words as one running normally, which is the two-tap trap this replaced`
-  );
-}
-// ⚠️ And that the stood-down case is not merely the off-state's wording reused: it must say the
-// controller stopped BECAUSE the rider set a current, or the button is honest and the note is not.
-const stoodDown = toggleAction("automatic", CHARGE_AUTO_REASON.RIDER, FLOOR_FOR_TEXT);
-if (!/you set the current/i.test(stoodDown.note)) {
-  failures.push(`§9 the stood-down note does not say why the Pi stopped: "${stoodDown.note}"`);
-}
-
 // ── §10 the setpoint, using translated thermal episodes ──────────────────
 //
 // The archived slopes and timings are shifted to the current target. This preserves the
@@ -822,41 +774,15 @@ const crossings = crossed.length;
   if (!answer.ok) {
     failures.push(`§12 the stubbed charge-current command did not reach the bus: ${answer.reason}`);
   }
-  if (automatic.state().reason === CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      "§12 the controller stood itself down on the echo of its OWN command — this is #186 defect 1, and it is " +
-        "what happens whenever the sent value is recorded after `sendChargeCommand` rather than before it"
-    );
-  }
-  // ⚠️ And the half the narrowing must NOT take away: a current the rider set BY HAND, from the
-  // phone, still stands the controller down unconditionally. Deleting that path left all 45 checks
-  // green before this assertion existed, which made "the rider always wins" a claim with no test.
+  assert.equal(automatic.state().riderCeilingAmps, 75, "our own echo must not lower the rider ceiling");
   const byHand = await runner.perform({ kind: "charge-current", amps: 52, origin: "manual" });
   await settleBatches();
-  if (!byHand.ok) {
-    failures.push(`§12 the stubbed hand-set command did not reach the bus: ${byHand.reason}`);
-  }
-  if (automatic.state().reason !== CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      `§12 a charge current set BY HAND must stand the controller down whatever the echo says — that path is ` +
-        `unambiguous and the narrowing is only about the bus. Got reason ${automatic.state().reason}`
-    );
-  }
-  // Taking it back is one tap, and it must clear what the hand-set command latched.
-  automatic.setMode("automatic");
-  if (automatic.state().reason === CHARGE_AUTO_REASON.RIDER) {
-    failures.push("§12 switching back to automatic did not clear the hand-set stand-down");
-  }
-
-  // And the other half: a setpoint that is NOT ours is still the rider, or the feature is gone.
+  assert.ok(byHand.ok, "manual write reaches the existing command path");
+  assert.equal(automatic.state().riderCeilingAmps, 52, "manual write sets the rider ceiling");
+  assert.equal(automatic.state().mode, "automatic", "manual write leaves the control running");
   record("dc_charge_limit_selected_a", 62);
   await settleBatches();
-  if (automatic.state().reason !== CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      `§12 a setpoint of 62 A after we commanded 45 A is the rider turning the dial and must stand the ` +
-        `controller down, got reason ${automatic.state().reason}`
-    );
-  }
+  assert.equal(automatic.state().riderCeilingAmps, 62, "non-echo dial sets the rider ceiling");
   automatic.stop();
   await rm(auditDirectory, { recursive: true, force: true });
 }
@@ -1354,17 +1280,10 @@ function settleBatches(): Promise<void> {
   record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
   await settleBatches();
 
-  // A stand-down, so the reason under test is one that can only have come from THIS session.
-  // ⚠️ 58 and not 62: §12 leaves the setpoint at 62, and record() notifies only on a MOVE, so 62
-  // here would be silent and the stand-down would never fire. The same trap as the session state
-  // above, one signal over.
   record("dc_charge_limit_selected_a", 58);
   await settleBatches();
-  if (automatic.state().reason !== CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      `§19 (setting up) a setpoint of 58 A should stand the controller down, got ${automatic.state().reason}`
-    );
-  }
+  assert.equal(automatic.state().riderCeilingAmps, 58);
+  commanded.length = 0;
 
   // The cable out.
   record("charge_manager_state", 0);
@@ -1585,6 +1504,8 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
 // ── §22 the real runner and the standalone rule command the same archive ──
 {
   const holdInput = { ...HEALTHY };
+  const initialHold = temperatureHold({ ...holdInput, samples: [], commandedAmps: null }, null);
+  assert.deepEqual([initialHold.amps, initialHold.fault], [null, null], "uninitialised hold does not limit");
   holdInput.packTemperatureC = CLIFF_C;
   assert.equal(temperatureHold({ ...holdInput, commandedAmps: 70 }, 60).amps, 45);
   assert.equal(temperatureHold({ ...holdInput, commandedAmps: 60 }, 70).amps, 45);
