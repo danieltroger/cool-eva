@@ -30,7 +30,7 @@ Names and units follow [the signal registry](../src/can/registry.ts). `null` mea
 
 ## Replay structure
 
-`samples` keeps the native same-time current, cell voltage, true/reported temperature and request observations. Coolant/fan readings use the preceding observation in the same thermal block; ambient and charge state use observations from the same Pi boot. No hold crosses a Pi boot boundary. Other fields retain their recorded sampling and missing values.
+`samples` keeps the native same-time current, cell voltage, true/reported temperature and request observations. Coolant/fan readings use the preceding observation in the same thermal block; ambient and charge state use observations from the same service run. No hold crosses a service run boundary. Other fields retain their recorded sampling and missing values.
 
 `segmentElapsedMs` and `segmentRemainingMs` give each sample's position inside its original continuous charge segment, relative durations rather than timestamps. `currentGapMs` is the interval between the raw pack-current events bracketing the sample, or `null` when a bracket is missing. These let a voltage replay omit starts, stops and long observation gaps without retaining source identifiers.
 
@@ -40,7 +40,7 @@ Parameters are available for 25 sessions. Of the voltage samples, 7,377 have rep
 
 `thermalBlocks` retains the native integration grid and temperature edges separately from `samples`. Each block has `initial` hottest/coldest temperatures and inlet coolant, plus `samples` carrying `atMs`, SOC, true temperatures, inlet, fan duty and `rmsCurrentAmps`. The latter is derived interval RMS current in amperes. Multiply its square by the interval duration to preserve the measured current-squared integral up to the next sample. It is separate from measured `pack_a`.
 
-A new block begins after an observation gap or Pi reboot. Do not integrate between blocks. Non-null initial temperatures seed or reset the model; null initial temperatures at an adjacent Pi reboot carry the previous modeled temperatures while restarting the coolant projection. A block's initial inlet uses its first sample's reading when available; otherwise it reuses the session's starting inlet reading, which can be minutes old in later blocks. `outsideCelsius` is the thermal replay's outside-air estimate from ambient temperature minus 5.7 °C, not a replacement for the recorded `ambient_temp` series.
+A new block begins after an observation gap or service restart. Do not integrate between blocks. Non-null initial temperatures seed or reset the model; null initial temperatures at an adjacent service restart carry the previous modeled temperatures while restarting the coolant projection. A block's initial inlet uses its first sample's reading when available; otherwise it reuses the session's starting inlet reading, which can be minutes old in later blocks. `outsideCelsius` is the thermal replay's outside-air estimate from ambient temperature minus 5.7 °C, not a replacement for the recorded `ambient_temp` series.
 
 The data does not include a training/validation split or model predictions. Replay acceptance belongs to the checks for the voltage taper, thermal limits and automatic current control; the loader checks only the session envelope. Sensor plausibility remains the consumer's responsibility.
 
