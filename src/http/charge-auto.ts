@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import type { ChargeAutoState, ChargeAutomatic } from "../charge/auto.ts";
-import { CHARGE_MANAGER_STATE_DC } from "../charge/auto-curve.ts";
+import { chargeSessionType } from "../../public/lib/charge-mode.js";
 import { chargeReading } from "../charge/readings.ts";
 
 // POSTs share the existing charge-current write path; the header forces a preflight.
@@ -30,7 +30,7 @@ export async function handleChargeAutoEndpoint(
         message = "Choose one charge setting.";
       } else if (
         (ceiling !== null || mode === "off") &&
-        chargeReading("charge_manager_state").value !== CHARGE_MANAGER_STATE_DC
+        chargeSessionType(chargeReading("charge_manager_state").value) !== "dc"
       ) {
         status = 409;
         message = "Only available during DC charging.";

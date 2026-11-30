@@ -68,6 +68,11 @@ export function chargeMode(read, stale) {
   return isOnboardChargerLive(stale) ? "ac" : "charging";
 }
 
+/** The charge-manager session persists through contactor handshake edges. @param {number|null} state */
+export function chargeSessionType(state) {
+  return state === 0x02 ? "ac" : state === 0x23 ? "dc" : null;
+}
+
 /**
  * True while the DC fast-charge contactor is closed, right now.
  *

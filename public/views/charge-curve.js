@@ -32,7 +32,11 @@ export function ChargeCurveCard() {
             div(
               { class: "curve-legend" },
               ...[...new Set([...view.history, ...(view.forecast?.points ?? [])].map(point => point.limitId))].map(id =>
-                span(span({ class: "dot", style: `background:${limitColor(id)}` }), limitLabels[id])
+                span(
+                  { class: "layout-row" },
+                  span({ class: "dot", style: `background:${limitColor(id)}` }),
+                  limitLabels[id]
+                )
               )
             )
           )

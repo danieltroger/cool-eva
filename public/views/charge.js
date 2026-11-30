@@ -10,6 +10,7 @@ import { ChargeStopControl } from "./charge-stop.js";
 import { ChargeCurveCard } from "./charge-curve.js";
 import { ChargeCurveCeilingControl, ChargeCurveSwitchControl } from "./charge-controls.js";
 import { settings } from "../lib/settings.js";
+import { chargeType } from "../lib/charge-write.js";
 import { ChargeCurrentControl } from "./charge-current.js";
 import { ChargeSocLimitControl, readChargeSocLimitOnEntry } from "./charge-soc-limit.js";
 import { connection } from "../lib/store.js";
@@ -39,7 +40,12 @@ export function ChargeView() {
     div(
       { class: "tile layout-card layout-fields charge-controls", role: "group", "aria-label": "Charge controls" },
       ChargeSocLimitControl(),
-      () => (modifiedCurve() ? ChargeCurveCeilingControl() : ChargeCurrentControl()),
+      () =>
+        modifiedCurve()
+          ? ChargeCurveCeilingControl()
+          : settings.val?.active.customBmsConfigurationFlashed === false
+            ? ChargeCurrentControl()
+            : span({ hidden: true }),
       () => (modifiedCurve() ? ChargeCurveSwitchControl() : span({ hidden: true }))
     )
   );
@@ -104,5 +110,5 @@ function electrical(key, unit) {
 }
 
 function modifiedCurve() {
-  return settings.val?.active.customBmsConfigurationFlashed === true && displayChargeMode.val === "dc";
+  return settings.val?.active.customBmsConfigurationFlashed === true && chargeType.val === "dc";
 }

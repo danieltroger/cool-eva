@@ -2671,29 +2671,9 @@ body {
   color: var(--sub);
   font-size: var(--text-xs);
 }
-.curve-legend > span {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
 .planning-estimate {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.layout-card.value-list {
-  gap: 0;
-  padding-block: var(--space-1);
-}
-.value-list .signal-row:last-child {
-  border-bottom: 0;
-}
-.value-list .signal-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.value-list .signal-reading {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: right;
 }
 .confirmation-dialog {
   width: calc(100% - var(--space-5) * 2);

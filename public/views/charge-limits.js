@@ -16,7 +16,7 @@ export function ChargeLimitsView() {
         span({ class: "charge-sub" }, limitSentence(view, chargeControlActive(true)))
       ),
       div(
-        { class: "tile layout-card value-list", "data-charge-limits": "" },
+        { class: "tile layout-card", "data-charge-limits": "" },
         ...(view?.limits ?? []).map(limit =>
           div(
             {

@@ -141,7 +141,12 @@ async function checkChargeView(): Promise<void> {
       const targetView = await forecastReady(view);
       assert.equal(targetView.targetSocPercent, 90);
       assert.equal(targetView.forecast?.minutesToTarget, null, "a target beyond the model's horizon has no minutes");
-      assert.equal((await post(base, "ceiling=40")).status, 200);
+      await feed({ fast_dc_contactor: 0 });
+      assert.equal(
+        (await post(base, "ceiling=40")).status,
+        200,
+        "the DC session accepts a ceiling before its contactor closes"
+      );
       assert.equal(automatic.state().riderCeilingAmps, 40);
       assert.ok(commands.at(-1)! <= 40, "ceiling change commands through the runner");
       assert.ok(
@@ -280,47 +285,30 @@ async function checkChargeView(): Promise<void> {
       await nextTurn();
     }
     assert.equal(cancelled()!.forecast?.points[0].socPercent, 45, "old work cannot overwrite a newer tick");
-    for (const finalSlice of [false, true]) {
-      const previous = automatic.lastTick()!;
-      const input = { ...previous.forecastInput! };
-      if (finalSlice) {
-        input.bikeSocLimitPercent = [...forecastCharge(input)][9].soc;
-      }
-      let tick = { ...previous, forecastInput: input };
-      const sliced = createChargeView({
-        customBmsConfigurationFlashed: true,
-        automatic: () => ({ state: automatic.state, lastTick: () => tick }),
-        parameters: async () => parameters,
-      });
-      const prototype = Object.getPrototypeOf(forecastCharge(input)) as Generator<ForecastSample>;
-      const originalNext = prototype.next;
-      let steps = 0;
-      const next = mock.method(prototype, "next", function (this: Generator<ForecastSample>) {
-        steps++;
-        return originalNext.call(this);
-      });
-      const logged = mock.method(console, "log", () => {});
-      try {
-        sliced();
-        await nextTurn();
-        assert.equal(steps, 10, "forecast yields after ten samples");
-        tick = { ...tick };
-        for (let turn = 0; turn < 3; turn++) {
-          await nextTurn();
-        }
-        assert.ok(steps <= 11, "the old forecast stops sampling at the next tick");
-        assert.equal(logged.mock.callCount(), 0, "a tick arriving at the final yield cannot publish the old forecast");
-      } finally {
-        next.mock.restore();
-        logged.mock.restore();
-      }
+    const shortStop = [...forecastCharge(automatic.lastTick()!.forecastInput!)][9].soc;
+    const samples = mock.method(forecastCharge.prototype as Generator<ForecastSample>, "next");
+    const logged = mock.method(console, "log", () => {});
+    for (const stop of [88, shortStop]) {
+      automatic.setTarget(80);
+      automatic.lastTick()!.forecastInput!.bikeSocLimitPercent = stop;
+      samples.mock.resetCalls();
+      view();
+      await nextTurn();
+      assert.equal(samples.mock.callCount(), 10, "forecast yields after ten samples");
+      automatic.setTarget(80);
+      await nextTurn();
+      assert.ok(samples.mock.callCount() <= 11, "the old forecast stops sampling at the next tick");
+      assert.equal(logged.mock.callCount(), 0, "a tick at the final yield cannot publish old work");
     }
+    samples.mock.restore();
+    logged.mock.restore();
     automatic.stop();
     assert.equal(bikeVoltageParameters(parameters.slice(0, 2)), null);
     console.log(
       "PASS Charge view: live HTTP/WebSocket, ten rows, faults, actual binding, stock absence, controls, forecast bounds, cancellation and yielding"
     );
   } finally {
+    mock.restoreAll();
     mock.timers.reset();
     Reflect.deleteProperty(performance, "now");
   }
