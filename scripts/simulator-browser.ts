@@ -294,10 +294,13 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
       [session === 35, session === 35],
       "per-charge rows follow the charge-manager session through contactor edges"
     );
-    assert.equal(
-      await evaluateOnPage(page, "document.querySelector('.charge-current-control')"),
-      null,
-      "a modified bike never mounts the stock direct-write row"
+    assert.deepEqual(
+      await evaluateOnPage(
+        page,
+        "[document.querySelector('.charge-current-control .charge-label')?.textContent??null,!!document.querySelector('.charge-current-control')?.getBoundingClientRect().height]"
+      ),
+      [session === 2 ? "AC current request" : null, session === 2],
+      "a modified bike retains the AC current row and never mounts the DC direct-write row"
     );
   }
   await evaluateOnPage(

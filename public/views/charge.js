@@ -43,7 +43,7 @@ export function ChargeView() {
       () =>
         modifiedCurve()
           ? ChargeCurveCeilingControl()
-          : settings.val?.active.customBmsConfigurationFlashed === false
+          : chargeType.val === "ac" || settings.val?.active.customBmsConfigurationFlashed === false
             ? ChargeCurrentControl()
             : span({ hidden: true }),
       () => (modifiedCurve() ? ChargeCurveSwitchControl() : span({ hidden: true }))
