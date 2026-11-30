@@ -33,7 +33,7 @@ export function ChargeLimitsView() {
               detailLabel(limit.id)
             ),
             span(
-              { class: "signal-reading", title: limit.fault ?? "" },
+              { class: "signal-reading", title: limit.fault ? faultInput(limit.fault) : "" },
               !live ? "stale" : limitValue(limit, view?.bindingId)
             )
           )
@@ -56,18 +56,20 @@ export function ChargeLimitsView() {
 /** @param {import("../../src/ws.ts").ChargeLimitsView|null} view @param {boolean} [automatic] */
 export function limitSentence(view, automatic = false) {
   if (!view) return "—";
-  if (view.requestAmps === null) return automatic ? "—" : "Charge curve off";
   const row = view.limits.find(limit => limit.id === view.bindingId);
-  if (row?.fault) return `${limitLabels[view.bindingId]} · fault · ${row.fault}`;
+  if (row?.fault) return `${limitLabels[view.bindingId]} · fault · ${faultInput(row.fault)}`;
+  if (view.requestAmps === null && automatic) return "—";
   const label = ["bikeCeiling", "nearlyFull", "riderCeiling"].includes(view.bindingId)
     ? limitLabels[view.bindingId]
     : `Limited by ${limitLabels[view.bindingId].toLowerCase()}`;
-  return `${label} · ${Math.round(Math.min(view.requestAmps, row?.amps ?? view.requestAmps))} A`;
+  const requestAmps = view.requestAmps ?? row?.amps;
+  if (requestAmps == null) return "—";
+  return `${label} · ${Math.round(Math.min(requestAmps, row?.amps ?? requestAmps))} A`;
 }
 
 /** @param {import("../../src/ws.ts").ChargeLimitView} limit @param {import("../../src/ws.ts").ChargeLimitId} [bindingId] */
 export function limitValue(limit, bindingId) {
-  if (limit.fault) return `fault · ${limit.fault}`;
+  if (limit.fault) return `fault · ${faultInput(limit.fault)}`;
   if (limit.id === "station" && bindingId !== "station") return "—";
   if (limit.amps === null) return "—";
   return Number.isFinite(limit.amps) && limit.amps >= 0 ? `${Math.round(limit.amps)} A` : "fault";
@@ -110,3 +112,18 @@ export const limitLabels = {
   bikeTemperature: "Bike temperature",
   nearlyFull: "Nearly full",
 };
+
+/** @param {string} keys */
+function faultInput(keys) {
+  return [
+    ...new Set(keys.split(", ").map(key => faultInputs.find(([pattern]) => pattern.test(key))?.[1] ?? "bike reading")),
+  ].join(" / ");
+}
+/** @type {[RegExp, string][]} */
+const faultInputs = [
+  [/^coolant_in$/, "coolant probe"],
+  [/^batt_temp_hi(?:_vcu)?$/, "pack temperature"],
+  [/^batt_temp_lo(?:_vcu)?$/, "coldest reading"],
+  [/^soc$/, "state of charge"],
+  [/^fan_/, "fan"],
+];

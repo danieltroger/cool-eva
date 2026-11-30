@@ -8,66 +8,68 @@ import { chargeEdit } from "../lib/charge-edit.js";
 import { arm, armed, armDwellElapsed, refuseKeyRepeat } from "../lib/arming.js";
 import { request } from "../lib/transport.js";
 
-export function ChargeCurveControls() {
+export function ChargeCurveCeilingControl() {
   return div(
-    { class: "layout-field-group", hidden: () => !writesEnabled() },
+    { class: "layout-field", hidden: () => !writesEnabled() },
+    span({ class: "charge-label" }, "Charge curve ceiling"),
     div(
-      { class: "layout-field" },
-      span({ class: "charge-label" }, "Charge curve ceiling"),
+      { class: "charge-control-row" },
       div(
-        { class: "charge-control-row" },
-        div(
-          { class: "layout-row charge-entry" },
-          input({
-            class: "probe-input charge-input",
-            name: "charge-curve-ceiling",
-            type: "number",
-            inputmode: "numeric",
-            min: 1,
-            max: () => liveCeiling("dc"),
-            "aria-label": "Charge curve ceiling in amperes",
-            disabled: () => busy.val || liveCeiling("dc") === null,
-            value: () => ceilingEdit().text,
-            oninput: event => {
-              ceilingDraft.val = /** @type {HTMLInputElement} */ (event.target).value;
-              armed.val = "";
-            },
-          }),
-          span({ class: "unit" }, "A")
-        ),
-        button(
-          {
-            class: "control-button writes",
-            disabled: () => busy.val || !ceilingEdit().changed,
-            onkeydown: refuseKeyRepeat,
-            onclick: setCeiling,
+        { class: "layout-row charge-entry" },
+        input({
+          class: "probe-input charge-input",
+          name: "charge-curve-ceiling",
+          type: "number",
+          inputmode: "numeric",
+          min: 1,
+          max: () => liveCeiling("dc"),
+          "aria-label": "Charge curve ceiling in amperes",
+          disabled: () => busy.val || liveCeiling("dc") === null,
+          value: () => ceilingEdit().text,
+          oninput: event => {
+            ceilingDraft.val = /** @type {HTMLInputElement} */ (event.target).value;
+            armed.val = "";
           },
-          () => (armed.val === "charge-curve-ceiling" ? "Confirm" : "Set")
-        )
-      )
-    ),
-    div(
-      { class: "layout-field" },
-      div(
-        { class: "layout-compact-stack" },
-        span({ class: "charge-label" }, "Optimised charge curve"),
-        span({ class: "charge-sub", "data-auto-status": "", role: "status", title: () => failure.val }, () =>
-          failure.val
-            ? "Could not change charge control."
-            : automatic()
-              ? "Only disable in emergencies"
-              : "Off for this charge"
-        )
+        }),
+        span({ class: "unit" }, "A")
       ),
       button(
         {
-          class: () => (automatic() ? "service-button service-danger" : "control-button"),
-          "data-charge-action": "automatic",
-          disabled: () => busy.val,
-          onclick: () => (automatic() ? showWarning() : void postControl("mode", "automatic")),
+          class: "control-button writes",
+          disabled: () => busy.val || !ceilingEdit().changed,
+          onkeydown: refuseKeyRepeat,
+          onclick: setCeiling,
         },
-        () => (automatic() ? "Switch off" : "Switch on")
+        () => (armed.val === "charge-curve-ceiling" ? "Confirm" : "Set")
       )
+    )
+  );
+}
+
+export function ChargeCurveSwitchControl() {
+  return div(
+    { class: "layout-field", hidden: () => !writesEnabled() },
+    div(
+      { class: "layout-compact-stack layout-tight-stack" },
+      span({ class: "charge-label" }, "Optimised charge curve"),
+      span({ class: "charge-sub", "data-auto-status": "", role: "status", title: () => failure.val }, () =>
+        failure.val
+          ? "Could not change charge control."
+          : pendingOff.val
+            ? "Not confirmed by the bike yet."
+            : chargeControlActive()
+              ? "Only disable in emergencies"
+              : "Off for this charge"
+      )
+    ),
+    button(
+      {
+        class: () => (chargeControlActive() ? "service-button service-danger" : "control-button"),
+        "data-charge-action": "automatic",
+        disabled: () => busy.val,
+        onclick: () => (chargeControlActive() ? showWarning() : void postControl("mode", "automatic")),
+      },
+      () => (chargeControlActive() ? "Switch off" : "Switch on")
     )
   );
 }
@@ -77,7 +79,7 @@ export function ChargePlanningControl() {
     void readPlanningTarget();
   }
   return div(
-    { class: "planning-row" },
+    { class: "layout-list-row" },
     div(
       { class: "layout-row charge-entry" },
       span({ class: "charge-label" }, "Fast to"),
@@ -106,8 +108,14 @@ export function ChargePlanningControl() {
     span({ class: "planning-estimate", "data-planning-estimate": "" }, () => {
       const view = chargeLimits.val;
       if (!view) return "";
-      if (connection.val !== "live" || (targetDraft.val !== null && Number(targetDraft.val) !== view.targetSocPercent))
+      if (
+        connection.val !== "live" ||
+        (targetDraft.val !== null && Number(targetDraft.rawVal) !== view.targetSocPercent)
+      ) {
         return "—";
+      }
+      const stateOfCharge = freshValue("soc", true);
+      if (stateOfCharge !== null && stateOfCharge >= view.targetSocPercent) return "Target passed";
       const minutes = view.forecast?.minutesToTarget;
       return minutes === null || minutes === undefined ? "—" : `≈ ${Math.ceil(minutes)} min`;
     })
@@ -117,17 +125,22 @@ export function ChargePlanningControl() {
 const { button, dialog, div, h2, input, p, span } = van.tags;
 const busy = van.state(false);
 const failure = van.state("");
+const pendingOff = van.state(false);
 const target = van.state(80);
 const targetDraft = van.state(/** @type {string|null} */ (null));
 const ceilingDraft = van.state(/** @type {string|null} */ (null));
+let acceptedCeiling = /** @type {number|null} */ (null);
 van.derive(() => {
   const view = chargeLimits.val;
   if (view) {
+    pendingOff.val = view.offPending === true;
     target.val = view.targetSocPercent;
-    if (Number(targetDraft.val) === view.targetSocPercent) {
+    if (Number(targetDraft.rawVal) === view.targetSocPercent) {
       targetDraft.val = null;
     }
-    if (Number(ceilingDraft.val) === view.limits.find(limit => limit.id === "riderCeiling")?.amps) {
+    const ceiling = view.limits.find(limit => limit.id === "riderCeiling")?.amps ?? null;
+    if (ceiling !== acceptedCeiling || Number(ceilingDraft.rawVal) === ceiling) {
+      acceptedCeiling = ceiling;
       ceilingDraft.val = null;
     }
   }
@@ -156,18 +169,9 @@ export function chargeControlActive(sampled = false) {
   return mode === null ? settings.val?.active.automaticDcChargingEnabled === true : mode === 1;
 }
 
-function automatic() {
-  return chargeControlActive();
-}
-
 function ceilingEdit() {
   const ceiling = chargeLimits.val?.limits.find(limit => limit.id === "riderCeiling");
-  return chargeEdit(
-    ceilingDraft.val,
-    ceiling?.amps ?? freshValue("fast_dc_target_a") ?? liveCeiling("dc"),
-    1,
-    liveCeiling("dc")
-  );
+  return chargeEdit(ceilingDraft.val, ceiling?.amps ?? null, 1, liveCeiling("dc"));
 }
 
 function setCeiling() {
@@ -214,6 +218,9 @@ function showWarning() {
 /** @param {"mode"|"target"|"ceiling"} key @param {string} value */
 async function postControl(key, value) {
   busy.val = true;
+  if (key === "mode" && value === "off") {
+    pendingOff.val = true;
+  }
   failure.val = "";
   try {
     const response = await request(`/charge-auto?${new URLSearchParams({ [key]: value })}`, {
@@ -222,6 +229,7 @@ async function postControl(key, value) {
       headers: { "X-Cool-Eva": "charge-auto" },
     });
     const payload = /** @type {import("../../src/http/charge-auto.ts").ChargeAutoResponse} */ (await response.json());
+    pendingOff.val = payload.state.offPending === true;
     if (!response.ok || payload.message) {
       failure.val = payload.message ?? "The request was refused.";
       return;

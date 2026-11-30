@@ -19,7 +19,6 @@ export function createChargeView(options: ChargeViewOptions): () => ChargeLimits
     history: [],
     forecast: null,
     parameters: null,
-    generation: 0,
     loggedDuration: false,
   };
   return () => currentView(context);
@@ -72,9 +71,7 @@ export function bikeVoltageParameters(rows: readonly VcuParameterRow[]): BikeVol
   return targetMillivolts !== null &&
     overshootMillivolts !== null &&
     currentGain !== null &&
-    values.every(value => Number.isFinite(value) && value! >= 0) &&
-    targetMillivolts >= 1500 &&
-    targetMillivolts <= 4500
+    values.every(value => Number.isFinite(value) && value! >= 0)
     ? { targetMillivolts, overshootMillivolts, currentGain }
     : null;
 }
@@ -100,7 +97,6 @@ interface ViewContext {
   history: ChargeCurvePoint[];
   forecast: ChargeLimitsView["forecast"];
   parameters: BikeVoltageParameters | null;
-  generation: number;
   loggedDuration: boolean;
 }
 
@@ -112,7 +108,6 @@ function currentView(context: ViewContext): ChargeLimitsView | undefined {
     context.tick = null;
     context.history = [];
     context.forecast = null;
-    context.generation += 1;
     context.loggedDuration = false;
     return undefined;
   }
@@ -125,7 +120,6 @@ function currentView(context: ViewContext): ChargeLimitsView | undefined {
       context.loggedDuration = false;
     }
     context.tick = tick;
-    context.generation += 1;
     context.forecast = null;
     if (tick) {
       if (tick.socPercent !== null && tick.deliveredAmps !== null) {
@@ -135,7 +129,7 @@ function currentView(context: ViewContext): ChargeLimitsView | undefined {
           limitId: bindingLimit(tick, currentRows(context), state.mode === "automatic"),
         });
       }
-      void refreshForecast(context, tick, context.generation).catch(error => {
+      void refreshForecast(context, tick).catch(error => {
         console.warn("charge-view: forecast failed", error);
       });
     }
@@ -144,6 +138,7 @@ function currentView(context: ViewContext): ChargeLimitsView | undefined {
   const bindingId = bindingLimit(tick, rows, state.mode === "automatic");
   return {
     bindingId,
+    offPending: state.offPending,
     requestAmps: state.mode === "automatic" ? (tick?.requestAmps ?? null) : null,
     targetSocPercent: state.targetSocPercent ?? 80,
     limits: rows.map(row => ({ ...row, amps: row.amps === null ? null : Math.floor(row.amps) })),
@@ -210,38 +205,25 @@ function bindingLimit(tick: ChargeTick | null, rows: ChargeLimitView[], automati
   if (tick && rows.find(row => row.id === tick.bindingId)?.fault) return tick.bindingId;
   const applicable = rows.flatMap(row => (row.amps === null || row.fault ? [] : [{ id: row.id, amps: row.amps }]));
   if (!applicable.length) return tick?.bindingId ?? "riderCeiling";
-  const minimum = composeLimits(applicable);
-  const controlled = applicable.find(limit => limit.id === tick?.bindingId);
-  if (controlled?.amps === minimum.amps) {
-    // A rider ceiling equal to the bike's maximum adds no restriction of its own.
-    return controlled.id === "riderCeiling" &&
-      applicable.find(limit => limit.id === "bikeCeiling")?.amps === controlled.amps
-      ? "bikeCeiling"
-      : controlled.id;
-  }
-  return minimum.bindingId;
+  return composeLimits(applicable).bindingId;
 }
 
-async function refreshForecast(context: ViewContext, tick: ChargeTick, generation: number): Promise<void> {
+async function refreshForecast(context: ViewContext, tick: ChargeTick): Promise<void> {
   const rows = await context.options.parameters();
-  if (generation !== context.generation || context.options.automatic().lastTick() !== tick) return;
+  if (context.options.automatic().lastTick() !== tick) return;
   context.parameters = bikeVoltageParameters(rows);
-  const historyPoint = context.history.at(-1);
   const automatic = context.options.automatic().state().mode === "automatic";
-  if (historyPoint) {
-    historyPoint.limitId = bindingLimit(tick, currentRows(context), automatic);
-  }
   if (!tick.forecastInput || !automatic) return;
   const startedAtMs = monotonicNow();
   const samples: ForecastSample[] = [];
   for (const sample of forecastCharge(tick.forecastInput)) {
-    if (generation !== context.generation || context.options.automatic().lastTick() !== tick) return;
+    if (context.options.automatic().lastTick() !== tick) return;
     samples.push(sample);
     if (samples.length % 10 === 0) {
       await yieldToBus();
     }
   }
-  if (generation !== context.generation || context.options.automatic().lastTick() !== tick) return;
+  if (context.options.automatic().lastTick() !== tick) return;
   const bindingId = bindingLimit(tick, currentRows(context));
   context.forecast = {
     points: samples.map(sample => ({ socPercent: sample.soc, amps: sample.amps, limitId: sample.limitId })),

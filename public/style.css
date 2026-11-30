@@ -2321,9 +2321,6 @@ body {
 .charge-record-row {
   font-size: var(--text-md);
 }
-.charge-view .charge-auto-control {
-  gap: var(--space-3);
-}
 
 /* Fault summary and All landing envelopes: docs/fault-report.md. */
 .riding-heading {
@@ -2610,6 +2607,7 @@ body {
 .layout-field > .charge-label,
 .layout-field > .layout-compact-stack {
   grid-column: 1;
+  grid-row: 1 / 3;
 }
 .layout-field > .charge-control-row,
 .layout-field > button {
@@ -2630,10 +2628,11 @@ body {
   gap: var(--space-2);
 }
 .layout-field .charge-entry .charge-input,
-.planning-row .charge-input {
+.charge-curve .charge-input {
   width: 54px;
   text-align: center;
   appearance: textfield;
+  background: var(--bg);
 }
 .charge-view .charge-input::-webkit-inner-spin-button,
 .charge-view .charge-input::-webkit-outer-spin-button {
@@ -2641,7 +2640,7 @@ body {
   margin: 0;
 }
 .layout-field .charge-entry .unit,
-.planning-row .unit {
+.charge-curve .unit {
   padding: 0;
   font-size: var(--text-sm);
 }
@@ -2650,15 +2649,6 @@ body {
 }
 .charge-sub:empty {
   display: none;
-}
-.limit-link {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--size-touch);
-  color: var(--fg);
-  font-size: var(--text-sm);
-  text-decoration: none;
 }
 .chevron {
   font-size: var(--text-lg);
@@ -2685,13 +2675,6 @@ body {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-}
-.planning-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--size-touch);
-  gap: var(--space-2);
 }
 .planning-estimate {
   font-variant-numeric: tabular-nums;
@@ -2735,34 +2718,14 @@ body {
   margin: 0;
   color: var(--label);
 }
-.layout-field-group {
-  display: contents;
-}
-.layout-fields > .layout-field-group > .layout-field {
-  border-top: 1px solid var(--tile-edge);
-  padding-top: var(--space-3);
-}
-.layout-field > .layout-compact-stack {
-  gap: var(--space-1);
-}
-.layout-tight-stack,
-.layout-card.layout-tight-stack {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  gap: var(--space-1);
-}
 .layout-field .control-button {
   padding-inline: var(--space-2);
 }
-.layout-field .charge-input,
-.planning-row .charge-input {
-  background: var(--bg);
-}
-.layout-field > .charge-label,
-.layout-field > .layout-compact-stack {
-  grid-row: 1 / 3;
-}
 .layout-field:has(> .charge-control-status) > .charge-label {
   grid-row: 1;
+}
+
+.layout-compact-stack.layout-tight-stack,
+.layout-card.layout-tight-stack {
+  gap: var(--space-1);
 }

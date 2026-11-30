@@ -9,15 +9,15 @@ import { limitColor, limitLabels, limitSentence } from "./charge-limits.js";
 
 export function ChargeCurveCard() {
   return div(
-    { class: "tile layout-card layout-tight-stack charge-curve" },
+    { class: "tile layout-card layout-compact-stack layout-tight-stack charge-curve" },
     () => {
       const view = chargeLimits.val;
       return view
         ? div(
-            { class: "layout-tight-stack" },
+            { class: "layout-compact-stack layout-tight-stack" },
             a(
               {
-                class: "limit-link",
+                class: "layout-list-row navigation-link",
                 href: "#charge/limits",
                 onclick: event => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -54,13 +54,15 @@ function CurveDrawing(view) {
       point =>
         !isPlausible("soc", point.socPercent, "%", "battery") || !isPlausible("pack_a", point.amps, "A", "battery")
     )
-  )
+  ) {
     return span({ class: "charge-sub" }, "fault");
+  }
   if (!points.length) return span({ hidden: true });
   const currentSoc = freshValue("soc", true);
   const currentAmps = freshValue("pack_a", true);
-  if (currentSoc === null || currentAmps === null)
+  if (currentSoc === null || currentAmps === null) {
     return span({ class: "charge-sub" }, statusWord(worstStatus(["soc", "pack_a"], true)));
+  }
   const current = { socPercent: currentSoc, amps: currentAmps };
   const maximumAmps = Math.max(100, current.amps, ...points.map(point => point.amps));
   const minimumAmps = Math.min(0, current.amps, ...points.map(point => point.amps));
@@ -167,10 +169,7 @@ function CurveDrawing(view) {
         `${percent}%`
       )
     ),
-    drawing.text(
-      { class: "chart-text", x: stopPosition, y: 115, "text-anchor": "end" },
-      savedLimit === null ? "100%" : savedLimit === 0 ? "Full" : "Stop"
-    )
+    drawing.text({ class: "chart-text", x: stopPosition, y: 115, "text-anchor": "end" }, "Stop")
   );
 }
 

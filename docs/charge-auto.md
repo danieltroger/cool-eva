@@ -365,23 +365,3 @@ Historical result: three real stops of 2026-09-07 (arrival temperature, ambient 
 ⚠️ **What the session-ahead veto costs when it is wrong.** `TAPER_GRID` in `scripts/charge-auto-plant.ts` runs 60 → 100 % SOC with **no taper at all**, so the veto suppresses steps on the strength of a taper that never arrives — the harshest arrangement there is. Over that grid it fires on **152 of 2 984 ticks**, adds **no crossing of 55 °C**, costs at worst **1.6 min**, saves at best 2.3, and reverses 4 times against the shipped rule's 5. It fires **zero** times on the replays §3, §4 and §6 pin their numbers over, which is why those numbers are unchanged — asserted rather than assumed, because otherwise they would stop meaning what their comments say and nothing would notice. ⚠️ **§11's frozen grid is the exception, and an earlier version of this sentence had it wrong by lumping the two together**: the veto fires **33 times on 15 of those 150 plants**, and §11's golden 16 crossings survive despite that rather than because the veto never arrives. Both counts are pinned (`EXPECTED_FROZEN_GRID_VETOES`), because "16 crossings" means something different if the veto stops reaching that grid.
 
 ⚠️ Buying "never crosses the cliff" **costs time on the stops that would have got away with it**. DC3 arrived at 42 °C and never reached 55; the controller still throttles it and pays a few minutes. That is the trade, it is bounded, and the check asserts the bound rather than pretending it is zero.
-
-## Runner notes
-
-The following input and pacing constraints were moved from the runner as its snapshot integration was added.
-
-⚠️ Inert, not merely held: with the env switch off there is nothing to subscribe to, no ring worth filling and no rule worth running every minute for the life of the bike. One mode record so the ride log says why nothing happened. src/fan/auto.ts does the same when the fan cannot be driven at all.
-
-Decided here because this is the instant the listener starts; `rememberSoc` says why it matters. ⚠️ `isSocPlausible` rather than a null test: `soc` is the raw `data[1]` of `0x200` and `record()` has no plausibility gate, so a `255` already in `liveState` would otherwise answer "a SOC is known", disarm this, and the sample would be kept with nothing said.
-
-⚠️ Reset on ENTERING a DC session as well as leaving one. Resetting only on exit leaves the ring full of temperatures from the ride in — a hot pack cooling on the way to the charger reads as a falling rate, and the first tick of the new charge decides on it.
-
-⚠️ Recorded where `commandedAmps` is, and only on a command that LANDED: a refused one changed no current, so making the rule wait to measure it would suppress the next tick for nothing. The current in force can be the bike's selection rather than one we sent, so a healthy minimum can rise from it; pacing starts only when our own command lands.
-
-⚠️ What the VEHICLE asks the station for, not what flows: `0x615` b2 leads the delivered current by 0.03-2.40 s in all eight captured ramps (docs/charge-manager.md), and it is the signal the pack's own taper moves. `pack_a` would answer the same question later and noisier.
-
-⚠️ Gated, like everything else that reaches a decision. A single implausible frame — the pack reporting 0 °C, which this bus does — would otherwise turn a gentle climb into a steep fall and step the current UP. public/lib/bounds.js exists for the same reason on the display side.
-
-⚠️ Keeps ONE sample older than the window: the estimator anchors on it, because a pack holding a single whole degree emits nothing and the window would otherwise empty into `unknown`. Trim to the second-oldest instead of the oldest, so exactly one survives.
-
-⚠️ SOC_WINDOW_MS, not the thermal constant next to it. The same number today and deliberately a separate one: src/charge/soc.ts § SOC_WINDOW_MS is the indirection, and reaching past it means a thermal argument that shortens RATE_WINDOW_MS silently trims this ring inside the estimator's own window.

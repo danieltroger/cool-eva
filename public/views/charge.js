@@ -8,7 +8,7 @@ import { ChargeGraph } from "./charge-graph.js";
 import { ChargeEtaTile } from "./charge-eta.js";
 import { ChargeStopControl } from "./charge-stop.js";
 import { ChargeCurveCard } from "./charge-curve.js";
-import { ChargeCurveControls } from "./charge-controls.js";
+import { ChargeCurveCeilingControl, ChargeCurveSwitchControl } from "./charge-controls.js";
 import { settings } from "../lib/settings.js";
 import { ChargeCurrentControl } from "./charge-current.js";
 import { ChargeSocLimitControl, readChargeSocLimitOnEntry } from "./charge-soc-limit.js";
@@ -39,10 +39,8 @@ export function ChargeView() {
     div(
       { class: "tile layout-card layout-fields charge-controls", role: "group", "aria-label": "Charge controls" },
       ChargeSocLimitControl(),
-      () =>
-        modifiedCurve() || (displayChargeMode.val === "none" && settings.val?.active.customBmsConfigurationFlashed)
-          ? ChargeCurveControls()
-          : ChargeCurrentControl()
+      () => (modifiedCurve() ? ChargeCurveCeilingControl() : ChargeCurrentControl()),
+      () => (modifiedCurve() ? ChargeCurveSwitchControl() : span({ hidden: true }))
     )
   );
 }
@@ -106,5 +104,5 @@ function electrical(key, unit) {
 }
 
 function modifiedCurve() {
-  return settings.val?.active.customBmsConfigurationFlashed === true && displayChargeMode.val !== "ac";
+  return settings.val?.active.customBmsConfigurationFlashed === true && displayChargeMode.val === "dc";
 }

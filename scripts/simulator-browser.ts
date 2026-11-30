@@ -267,31 +267,6 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
     shots,
     "Read failed"
   );
-  await evaluateOnPage(page, `simDestination.openRidingView('charge')`);
-  await evaluateOnPage(
-    page,
-    `(async()=>{
-    const writes=await import('/lib/charge-write.js');
-    simStore.apply({type:'patch',ts:Date.now(),signals:{charge_manager_state:{value:35,unit:'',group:'charge',ts:Date.now()}}});
-    writes.applyWriteStatus(await(await fetch('/vcu-write')).json());
-  })()`
-  );
-  await refused(
-    page,
-    "/charge-auto",
-    () => button(page, "Switch on", false, "document.querySelector('.charge-controls')"),
-    "charge-auto",
-    theme,
-    shots,
-    "Could not change charge control."
-  );
-  assert.equal(
-    await evaluateOnPage(
-      page,
-      `document.querySelector('[data-auto-status]').title.includes(${JSON.stringify(SIMULATOR_MESSAGE)})`
-    ),
-    true
-  );
   await evaluateOnPage(
     page,
     `(async()=>{

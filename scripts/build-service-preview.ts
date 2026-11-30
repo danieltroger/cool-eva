@@ -292,7 +292,7 @@ const tables = JSON.stringify({
 // Numbers and prose the Pi owns, handed to the fixtures rather than re-typed beside them. Its own
 // module because scripts/check-preview-fixtures.ts type-checks the fixtures against the identical
 // object; ./preview-server-facts.ts says why each entry is there.
-const serverConstants = JSON.stringify(serverFacts());
+const serverConstants = JSON.stringify(await serverFacts());
 
 // Fixture parts are injected once. Their extraction history and ordering constraints:
 // docs/diagnostics-and-checks.md §11.10.

@@ -1,13 +1,9 @@
-import type { ChargeLimitsView, ChargeLimitView } from "../src/ws.ts";
-import { forecastCharge, forecastMinutesToTarget, type ForecastInput } from "../src/charge/forecast.ts";
-import { platingLimitAmperes } from "../src/charge/limits/plating.ts";
-import { heatLimitAmperes } from "../src/charge/limits/heat.ts";
-import { composeLimits, tooHot } from "../src/charge/limits/compose.ts";
-import { emptyFuseHistory, appendFuseSample, fuseLimitAmperes } from "../src/charge/limits/fuse.ts";
-import { bikeVoltageTaperAmperes } from "../src/charge/limits/bike.ts";
-import { CLAMP_FLOOR_C, LIMP_MODE_TEMP_C } from "../src/can/decode-bms.ts";
-import { chargeCeiling, uncappedChargeCeiling } from "../public/lib/charge-curve.js";
-import { isPlausible } from "../public/lib/bounds.js";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { startChargeAutomatic } from "../src/charge/auto.ts";
+import { createChargeView } from "../src/charge/view.ts";
+import { defineSignals, record } from "../src/can/signals.ts";
+import { SIGNALS } from "../src/can/registry.ts";
+import type { VcuParameterRow } from "../src/vcu/snapshot.ts";
 import { fanLimits } from "../src/http/fan.ts";
 import { CHARGE_AUTO_REASON } from "../src/charge/auto-curve.ts";
 import { FAN_REASON, FAN_TEMPERATURE_INPUT } from "../src/fan/curve.ts";
@@ -22,10 +18,13 @@ import { parseHexBytes } from "./captured-vcu-records.ts";
 import { serviceParameterFixtures } from "./preview-service-parameters.ts";
 
 /** Everything the preview's fixtures take from the service rather than inventing. */
-export function serverFacts() {
+export async function serverFacts() {
+  const serviceParameters = serviceParameterFixtures();
   return {
-    serviceParameters: serviceParameterFixtures(),
-    chargeScreens: chargeScreenFixtures(),
+    serviceParameters,
+    chargeScreens: await chargeScreenFixtures(
+      serviceParameters.params.state === "snapshot" ? serviceParameters.params.snapshot.rows : []
+    ),
     heartbeatMs: HEARTBEAT_MS,
     fanLimits: fanLimits(),
     fanReason: FAN_REASON,
@@ -110,134 +109,83 @@ function chargeEvidenceMeaning(key: string, value: number): string {
   return rule.meaning(value);
 }
 
-function chargeScreenFixtures() {
-  const starts = [
-    ["idle", 46, 23, 20, 18.4, 4000, 80, 340],
-    ["cool", 18.4, 23, 19.24, 19.3, 3900, 80, 310],
-    ["warm", 20.4, 40.85, 37.73, 22.55, 4000, 80, 318],
-    ["hot", 35, 51, 47, 40.2, 4000, 80, 326],
-    ["near", 98.35, 56.99, 50.05, 36.7, 4208, 99, 338],
-    ["past-target", 88.275, 57.99, 51.21, 41.5, 4170, 80, 338],
-  ] as const;
-  return Object.fromEntries(
-    starts.map(
-      ([
-        scene,
-        socPercent,
-        hottestCelsius,
-        coldestCelsius,
-        coolantInletCelsius,
-        highestCellMillivolts,
-        targetSocPercent,
-        voltage,
-      ]) => {
-        const reportedHigh =
-          hottestCelsius < LIMP_MODE_TEMP_C ? Math.min(hottestCelsius, CLAMP_FLOOR_C) : hottestCelsius;
-        const reportedLow =
-          hottestCelsius < LIMP_MODE_TEMP_C ? Math.min(coldestCelsius, CLAMP_FLOOR_C) : coldestCelsius;
-        const temperature = { hottestPackCelsius: hottestCelsius, outsideCelsius: 20 };
-        const fuseHistory = appendFuseSample(emptyFuseHistory(), {
-          amperes: 80,
-          seconds: Math.max(0, ((socPercent - 10) * 64 * 3600) / (80 * 100)),
-        });
-        const input: ForecastInput = {
-          socPercent,
-          hottestCelsius,
-          coldestCelsius,
-          coolantInletCelsius,
-          outsideCelsius: 20,
-          reportedTemperatureClamp: { ceilingCelsius: CLAMP_FLOOR_C, releaseCelsius: LIMP_MODE_TEMP_C },
-          targetSocPercent,
-          bikeSocLimitPercent: 100,
-          bikeCeilingAmps: 80,
-          riderCeilingAmps: 80,
-          fuseHistory,
-        };
-        const signals: Record<string, [number, string, string]> = {
-          soc: [socPercent, "%", "battery"],
-          batt_temp_hi: [hottestCelsius, "°C", "battery"],
-          batt_temp_lo: [coldestCelsius, "°C", "battery"],
-          batt_temp_hi_vcu: [reportedHigh, "°C", "battery"],
-          batt_temp_lo_vcu: [reportedLow, "°C", "battery"],
-          coolant_in: [coolantInletCelsius, "°C", "coolant"],
-          ambient_temp: [20, "°C", "obd"],
-          lmu1_cell1_mv: [highestCellMillivolts, "mV", "battery"],
-          pack_v: [voltage, "V", "battery"],
-          fast_dc_limit_max_a: [80, "A", "charge"],
-          fast_dc_target_a: [80, "A", "charge"],
-          charge_soc_limit_pct: [100, "%", "charge"],
-        };
-        for (const [key, [value, unit, group]] of Object.entries(signals)) {
-          if (!isPlausible(key, value, unit, group)) throw new Error(`Invalid Charge fixture reading: ${key}`);
-        }
-        const limits: ChargeLimitView[] = [
-          { id: "plating", amps: platingLimitAmperes(coldestCelsius, socPercent), fault: null },
-          {
-            id: "heat",
-            amps: heatLimitAmperes({
-              hottestCelsius,
-              stateOfChargePercent: socPercent,
-              targetStateOfChargePercent: targetSocPercent,
-              coolantInletCelsius,
-              fanOn: true,
-            }),
-            fault: null,
-          },
-          { id: "tooHot", amps: tooHot(hottestCelsius), fault: null },
-          { id: "temperatureHold", amps: null, fault: null },
-          { id: "fuse", amps: fuseLimitAmperes({ history: fuseHistory, temperature }), fault: null },
-          { id: "bikeTemperature", amps: uncappedChargeCeiling(reportedLow, reportedHigh), fault: null },
-          {
-            id: "nearlyFull",
-            amps: bikeVoltageTaperAmperes(
-              { highestCellMillivolts, reportedColdestCelsius: reportedLow },
-              { targetMillivolts: 4250, overshootMillivolts: 15, currentGain: 225 }
-            ),
-            fault: null,
-          },
-          { id: "bikeCeiling", amps: 80, fault: null },
-          { id: "station", amps: null, fault: null },
-          { id: "riderCeiling", amps: 80, fault: null },
-        ];
-        const decision = composeLimits(
-          limits.flatMap(limit => (limit.amps === null ? [] : [{ id: limit.id, amps: limit.amps }]))
-        );
-        const requestAmps = Math.max(1, Math.floor(decision.amps));
-        const forecast = [...forecastCharge(input)];
-        const history = [
-          ...forecastCharge({
-            ...input,
-            socPercent: 10,
-            hottestCelsius: scene === "cool" ? 17 : 37,
-            coldestCelsius: scene === "cool" ? 15 : 35,
-            coolantInletCelsius: scene === "cool" ? 15 : 30,
-          }),
-        ]
-          .filter((sample, index) => index % 2 === 0 && sample.soc < socPercent)
-          .map(sample => ({ socPercent: sample.soc, amps: Math.floor(sample.amps), limitId: sample.limitId }));
-        history.push({ socPercent, amps: requestAmps, limitId: decision.bindingId });
-        const view: ChargeLimitsView = {
-          bindingId: decision.bindingId,
-          requestAmps,
-          targetSocPercent,
-          limits: limits.map(limit => ({ ...limit, amps: limit.amps === null ? null : Math.round(limit.amps) })),
-          history,
-          forecast: {
-            points: forecast.map(sample => ({ socPercent: sample.soc, amps: sample.amps, limitId: sample.limitId })),
-            minutesToTarget: forecastMinutesToTarget(forecast, targetSocPercent, decision.bindingId),
-          },
-        };
-        return [
-          scene,
-          {
-            view,
-            signals,
-            requestAmps,
-            highestCellMillivolts,
-            stockCurrent: Math.floor(chargeCeiling(coldestCelsius, hottestCelsius) ?? 0),
-          },
-        ] as const;
-      }
-    )
+async function chargeScreenFixtures(parameters: readonly VcuParameterRow[]) {
+  defineSignals(SIGNALS);
+  const signals: Record<string, [number, string, string]> = {
+    soc: [35, "%", "battery"],
+    batt_temp_hi: [51, "°C", "battery"],
+    batt_temp_lo: [47, "°C", "battery"],
+    batt_temp_hi_vcu: [28, "°C", "battery"],
+    batt_temp_lo_vcu: [28, "°C", "battery"],
+    coolant_in: [40.2, "°C", "coolant"],
+    ambient_temp: [20, "°C", "obd"],
+    cell_max_mv: [4000, "mV", "cells"],
+    clamp_gate: [255, "", "battery"],
+    pack_a: [69, "A", "battery"],
+    pack_v: [326, "V", "battery"],
+    pack_kw: [(69 * 326) / 1000, "kW", "battery"],
+    fast_dc_limit_max_a: [80, "A", "charge"],
+    fast_dc_target_a: [69, "A", "charge"],
+    charge_soc_limit_pct: [100, "%", "charge"],
+    fan_duty_pct: [100, "%", "fan"],
+    fan_driver_enabled: [1, "", "fan"],
+    charge_manager_state: [0, "", "charge"],
+    dc_charge_limit_selected_a: [80, "A", "charge"],
+  };
+  for (const [key, [value]] of Object.entries(signals)) {
+    record(key, value);
+  }
+  let allowWrite = true;
+  const automatic = startChargeAutomatic(
+    {
+      commandChargeCurrent: async amps => {
+        if (!allowWrite) return { succeeded: false, message: "Synthetic refusal" };
+        automatic.noteChargeCurrentOutgoing(amps, "automatic");
+        record("dc_charge_limit_selected_a", amps);
+        return { succeeded: true, message: "Synthetic acknowledgement" };
+      },
+    },
+    { customBmsConfigurationFlashed: true, coolantProbesEnabled: true, radiatorFanEnabled: true }
   );
+  const view = createChargeView({
+    customBmsConfigurationFlashed: true,
+    automatic: () => automatic,
+    parameters: async () =>
+      parameters.map(row => ({
+        ...row,
+        value: row.name === "CELL_TARGET_DC" ? 4250 : row.name === "CHG_OVERSHOOT_DC" ? 15 : row.value,
+      })),
+  });
+  try {
+    await nextTurn();
+    record("charge_manager_state", 35);
+    await nextTurn();
+    automatic.setTarget(80);
+    for (let turn = 0; turn < 60 && !view()?.forecast; turn++) {
+      await nextTurn();
+    }
+    const activeView = view()!;
+    if (!activeView.forecast) {
+      throw new Error("Charge preview forecast did not finish");
+    }
+    const state = automatic.state();
+    allowWrite = false;
+    automatic.setMode("off");
+    await nextTurn();
+    const pendingOffView = view()!;
+    allowWrite = true;
+    await automatic.setCeiling(80);
+    return {
+      hot: {
+        view: activeView,
+        pendingOffView,
+        offView: view()!,
+        state,
+        offState: automatic.state(),
+        signals,
+      },
+    };
+  } finally {
+    automatic.stop();
+  }
 }

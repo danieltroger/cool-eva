@@ -35,6 +35,7 @@ export interface ChargeAutoState {
   commandedAmps: number | null;
   riderCeilingAmps?: number | null;
   targetSocPercent?: number;
+  offPending?: boolean;
 }
 
 /** What the controller needs from the write runner, narrowed to the one action it uses. */
@@ -75,7 +76,10 @@ export interface ChargeAutomatic {
  */
 export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAutomaticOptions = {}): ChargeAutomatic {
   if (options.enabled === false || options.customBmsConfigurationFlashed !== true) {
-    // Stock and disabled configurations stay inert; see docs/charge-auto.md, “Runner notes”.
+    // ⚠️ Inert, not merely held: with the env switch off there is nothing to subscribe to, no ring
+    // worth filling and no rule worth running every minute for the life of the bike. One mode
+    // record so the ride log says why nothing happened. src/fan/auto.ts does the same when the fan
+    // cannot be driven at all.
     record("charge_auto_mode", CHARGE_AUTO_MODE_CODE.off);
     record("charge_auto_reason", CHARGE_AUTO_REASON.DISABLED);
     let targetSocPercent = 80;
@@ -126,7 +130,10 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     session: 0,
     samples: [],
     socSamples: [],
-    // A stored first SOC is not a crossing; see docs/dc-taper.md.
+    // Decided here because this is the instant the listener starts; `rememberSoc` says why it
+    // matters. ⚠️ `isSocPlausible` rather than a null test: `soc` is the raw `data[1]` of `0x200`
+    // and `record()` has no plausibility gate, so a `255` already in `liveState` would otherwise
+    // answer "a SOC is known", disarm this, and the sample would be kept with nothing said.
     firstSocMayNotBeACrossing: !isSocPlausible(latestValue("soc")),
     inFlight: false,
     lastSessionState: null,
@@ -140,7 +147,9 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     if (changed["soc"] !== undefined) {
       rememberSoc(context, changed["soc"].value);
     }
-    // New sessions cannot inherit a thermal trend from the ride in.
+    // ⚠️ Reset on ENTERING a DC session as well as leaving one. Resetting only on exit leaves the
+    // ring full of temperatures from the ride in — a hot pack cooling on the way to the charger
+    // reads as a falling rate, and the first tick of the new charge decides on it.
     const session = changed["charge_manager_state"];
     if (session !== undefined && session.value !== context.lastSessionState) {
       context.lastSessionState = session.value;
@@ -253,7 +262,10 @@ async function runTick(context: AutoContext, sendCommand = true): Promise<void> 
       if (offWrite) {
         context.offWritePending = false;
       }
-      // Only a landed command starts the response pacing window.
+      // ⚠️ Recorded where `commandedAmps` is, and only on a command that LANDED: a refused one
+      // changed no current, so making the rule wait to measure it would suppress the next tick for
+      // nothing. The current in force can be the bike's selection rather than one we sent,
+      // so a healthy minimum can rise from it; pacing starts only when our own command lands.
       context.lastCommand = { amps: decision.amps, atMs: monotonicNow() };
       context.commandInForceAmps = decision.amps;
       if (context.lastTick) {
@@ -296,7 +308,9 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
     socPercent: chargeReading("soc").value,
     socAgeMs: ageMs("soc"),
     socSamples: context.socSamples,
-    // The bike’s request leads delivered current; see docs/charge-manager.md.
+    // ⚠️ What the VEHICLE asks the station for, not what flows: `0x615` b2 leads the delivered
+    // current by 0.03-2.40 s in all eight captured ramps (docs/charge-manager.md), and it is the
+    // signal the pack's own taper moves. `pack_a` would answer the same question later and noisier.
     requestedAmps: chargeReading("fast_dc_target_a").value,
     lastCommandAtMs: context.lastCommand?.atMs ?? null,
     nowMs: monotonicNow(),
@@ -374,14 +388,18 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
 }
 
 function remember(context: AutoContext, celsius: number): void {
-  // Rejected temperatures must never distort the fitted trend.
+  // ⚠️ Gated, like everything else that reaches a decision. A single implausible frame — the pack
+  // reporting 0 °C, which this bus does — would otherwise turn a gentle climb into a steep fall and
+  // step the current UP. public/lib/bounds.js exists for the same reason on the display side.
   if (!isPackTemperaturePlausible(celsius)) {
     console.warn(`charge-auto: ignoring an implausible pack temperature of ${celsius} °C`);
     return;
   }
   const atMs = monotonicNow();
   context.samples.push({ atMs, celsius });
-  // Retain one older anchor so an unchanged temperature still fits.
+  // ⚠️ Keeps ONE sample older than the window: the estimator anchors on it, because a pack holding
+  // a single whole degree emits nothing and the window would otherwise empty into `unknown`. Trim
+  // to the second-oldest instead of the oldest, so exactly one survives.
   const oldest = atMs - RATE_WINDOW_MS;
   while (context.samples.length > 1 && context.samples[1].atMs < oldest) {
     context.samples.shift();
@@ -405,7 +423,10 @@ function rememberSoc(context: AutoContext, percent: number): void {
   }
   const atMs = monotonicNow();
   context.socSamples.push({ atMs, percent });
-  // SOC and thermal fits have independent time windows.
+  // ⚠️ SOC_WINDOW_MS, not the thermal constant next to it. The same number today and deliberately a
+  // separate one: src/charge/soc.ts § SOC_WINDOW_MS is the indirection, and reaching past it means a
+  // thermal argument that shortens RATE_WINDOW_MS silently trims this ring inside the estimator's
+  // own window.
   const oldest = atMs - SOC_WINDOW_MS;
   while (context.socSamples.length > 0 && context.socSamples[0].atMs < oldest) {
     context.socSamples.shift();
@@ -453,6 +474,7 @@ function stateOf(context: AutoContext): ChargeAutoState {
     commandedAmps: context.lastCommand?.amps ?? null,
     riderCeilingAmps: context.riderCeilingAmps ?? latestValue("fast_dc_limit_max_a"),
     targetSocPercent: context.targetSocPercent,
+    offPending: context.offWritePending,
   };
 }
 

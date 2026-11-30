@@ -4,7 +4,7 @@ All four operations now live inline on the one Charge page. Inputs stay mounted 
 
 Current feedback uses the vehicle's request (`fast_dc_target_a` for DC, `charge_limit_a` for AC), not delivered pack current. The single status line distinguishes a draft, pending acknowledgement, confirmed matching target, rejected/not-sent attempt, uncertain delivery and a station limit. A successful older verdict cannot confirm a different attempted target. The full endpoint/verdict text stays in the native status tooltip when the rider needs its reason. Current/Stop remain absent for write-disabled phones; a known saved limit remains readable with its Set button hidden and input disabled.
 
-Stop shows Waiting for bike after a successful send: transmission is not completed stopping. Only telemetry can establish that the charge ended; existing session/navigation rules still own that edge. A failed or interrupted send stays uncertain. Saved-limit Set still includes write/readback, and only a matching fresh setting can become Bike confirmed. Zero keeps explicit remove-limit confirmation. Automatic reduction offers Switch off or Resume, including the rider-override case, with its detailed controller reason in the status tooltip. Its existing GET wake-ups, sequencing guard and endpoint-driven target remain in force.
+Stop shows Waiting for bike after a successful send: transmission is not completed stopping. Only telemetry can establish that the charge ended; existing session/navigation rules still own that edge. A failed or interrupted send stays uncertain. Saved-limit Set still includes write/readback, and only a matching fresh setting can become Bike confirmed. Zero keeps explicit remove-limit confirmation. Modified DC sessions have the charge-curve ceiling and Switch off with a native confirmation dialog. Idle shows neither row. A refused restore reads Not confirmed by the bike yet until a retry lands; Off for this charge is reserved for a successful restore. The target and Limits view use the snapshot contract in [charge-dashboard.md](charge-dashboard.md).
 
 Failed opening reads show “Read failed” with a short visible reason. Known Stop and saved-limit refusals show “Not sent” with their reason; a lost write response stays uncertain. Stop and saved-limit replies carry explicit delivery metadata, so a null result after a send failure cannot become a “Not sent” claim. Full server detail remains available in the status tooltip.
 
@@ -36,50 +36,6 @@ Presentation changes keep the shared arming, dwell, request paths, endpoint resu
 // ceiling shown here are read off the SAME live signals so the button says what the Pi will
 // do, but where they and the server disagree the server wins and its reason is shown.
 
-```
-
-### charge-auto.js
-
-```text
-// ONE invariant: the pair below is the answer currently ON SCREEN, and whenever this cannot act it
-// forgets it. So the Pi's phrasing is re-read when the reason moves, when the commanded current
-// moves, and when the gate reopens over a pair we deliberately forgot. The controller records
-// `charge_auto_reason` every tick and `charge_auto_target_a` on every command that lands.
-//
-// ⚠️ GUARDED on the VALUES, not on the states changing. ws.ts heartbeats a FULL SNAPSHOT every 5 s
-// and store.js assigns a freshly parsed object, so these signals' identity changes every heartbeat
-// whether or not the numbers moved — an unguarded derive is then a 0.2 Hz poll of an HTTP endpoint,
-// exactly what the comment here used to claim it was not. charge-write.js guards the same way.
-//
-// ⚠️ Both signals are read BEFORE the gate returns, and the pair is never CONSUMED on a run that
-// did not refresh — forgotten instead. Both traps, and the bug each one produces:
-// docs/dashboard-decisions.md § "A guarded derive, and the three ways to lose the change". (The
-// gate's own `||` short-circuits, so a run with no DC session never reads `writesEnabled()`. That
-// is trap #1's letter, and it is harmless only because the half that short-circuits also hides the
-// tile: either way there is nothing to refresh for.)
-
-```
-
-### charge-auto.js
-
-```text
-/**
- * What the one button says, what it POSTs, and the sentence under it.
- *
- * ⚠️ THREE states, not two, and the third is the reason this exists. While stood down the effective
- * mode is still `automatic`, so a plain on/off toggle read "Switch off for this charge" — the
- * opposite of what the rider wanted — and taking the controller back meant tapping OFF and then ON,
- * two taps through a label that says the wrong thing. `mode=automatic` already clears the stand-down
- * in src/charge/auto.ts, so this is one tap; only the wording was missing.
- *
- * Pure — the floor arrives as an argument rather than being read off the module state, so the label
- * binding gains no dependency it does not need and the check asserts the sentence a rider actually
- * sees. Exported so scripts/check-charge-auto.ts can drive all three states without a browser.
- * @param {"automatic" | "off"} currentMode
- * @param {number | null} reason
- * @param {number} floor_a
- * @returns {{ label: string, mode: "automatic" | "off", note: string }}
- */
 ```
 
 ## AC ceilings and operation results
@@ -155,13 +111,3 @@ Whether the bike actually took the last command — the Pi's own verdict, not a 
 The control, or an empty node when it must not be offered.
 
 ⚠️ Hidden — not merely disabled — for a phone that never enabled writes, and only shown while a charge is live (there is nothing to stop otherwise). Visibility is `sessionLive && writesEnabled`, both read off plain states, no serverTime.
-
-### charge-auto.js
-
-What the controller is doing, in words — the text the tile renders, and nothing else, which is why it is `""` while the tile has no answer yet and shows only its label.
-
-⚠️ No special case for the rider override: the controller already reports it as its REASON, and a branch here beat that — with the toggle off and an override latched the tile said "you set the current on the bike" instead of "off".
-
-⚠️ The amps come from the ENDPOINT, never from `charge_auto_target_a` — that signal is only a wake-up. It outlives the session that produced it (forgetSession() nulls the controller's own copy and records no new target), so reading it here would print a current this charge never commanded.
-
-Exported so scripts/check-charge-auto-live.ts can read the tile's own words without a browser, on the same footing as toggleAction() above.

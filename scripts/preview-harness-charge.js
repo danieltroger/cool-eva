@@ -198,18 +198,17 @@ if (ridingFixture.get("fixture") === "all-installed" && chargeScene) {
 
 const chargeScreen = ridingFixture.get("charge-screen");
 if (chargeScreen) {
-  const stock = ridingFixture.get("charge-bike") === "stock";
   for (const configuration of [SETTINGS.active, SETTINGS.saved]) {
-    configuration.customBmsConfigurationFlashed = !stock;
-    configuration.coolantProbesEnabled = !stock;
-    configuration.radiatorFanEnabled = !stock;
+    configuration.customBmsConfigurationFlashed = true;
+    configuration.coolantProbesEnabled = true;
+    configuration.radiatorFanEnabled = true;
   }
   const preset = SERVER.chargeScreens[chargeScreen] ?? SERVER.chargeScreens.hot;
-  const current = preset.requestAmps;
+  const current = preset.view.requestAmps;
   SOC_LIMIT.pct = 100;
   Object.assign(LIVE, preset.signals, {
-    pack_a: [stock ? preset.stockCurrent : current, "A", "battery"],
-    pack_kw: [((stock ? preset.stockCurrent : current) * preset.signals.pack_v[0]) / 1000, "kW", "battery"],
+    pack_a: [current, "A", "battery"],
+    pack_kw: [(current * preset.signals.pack_v[0]) / 1000, "kW", "battery"],
     charge_cmd_a: [current, "A", "charge"],
     charge_auto_mode: [chargeScreen === "off" ? 0 : 1, "", "charge"],
     charge_manager_state: [chargeScreen === "idle" ? 0 : 35, "", "charge"],
@@ -218,28 +217,14 @@ if (chargeScreen) {
     bms_state_trickle: [0, "", "battery"],
     bms_state_maintenance: [0, "", "battery"],
   });
-  if (stock) {
-    LIVE.batt_temp_hi_vcu = LIVE.batt_temp_hi;
-    LIVE.batt_temp_lo_vcu = LIVE.batt_temp_lo;
-  }
-  for (const key of Object.keys(LIVE)) {
-    if (/^lmu\d+_cell\d+_mv$/.test(key)) {
-      LIVE[key] = [preset.highestCellMillivolts, "mV", "battery"];
-    }
-  }
-  window.chargePreviewView = structuredClone(preset.view);
+  window.chargePreviewView = structuredClone(chargeScreen === "off" ? preset.offView : preset.view);
   window.chargePreviewView.targetSocPercent = Number(
     ridingFixture.get("planning-target") ?? preset.view.targetSocPercent
   );
-  if (chargeScreen === "off") {
-    window.chargePreviewView.requestAmps = null;
-    window.chargePreviewView.forecast = null;
-  }
-  const screenForecast = window.chargePreviewView.forecast;
   const originalChargeMessage = message;
   message = function chargeScreenMessage(type, readings) {
     const snapshot = originalChargeMessage(type, readings);
-    return type === "snapshot" && !stock && chargeScreen !== "idle"
+    return type === "snapshot" && chargeScreen !== "idle"
       ? { ...snapshot, charge: window.chargePreviewView }
       : snapshot;
   };
@@ -249,40 +234,23 @@ if (chargeScreen) {
     if (url.pathname.endsWith("/charge-auto") && (init.method ?? "GET") === "GET") {
       return json({
         state: {
-          mode: "automatic",
-          reason: 0,
-          commandedAmps: current,
+          ...preset.state,
           targetSocPercent: window.chargePreviewView.targetSocPercent,
         },
         message: null,
       });
     }
     if (url.pathname.endsWith("/charge-auto") && init.method === "POST") {
-      const target = url.searchParams.get("target");
-      const ceiling = url.searchParams.get("ceiling");
       const mode = url.searchParams.get("mode");
-      if (target !== null) {
-        window.chargePreviewView.targetSocPercent = Number(target);
-        window.chargePreviewView.forecast = { points: [], minutesToTarget: null };
-      }
-      if (ceiling !== null) {
-        window.chargePreviewView.limits.find(limit => limit.id === "riderCeiling").amps = Number(ceiling);
-        window.chargePreviewView.requestAmps = Math.min(current, Number(ceiling));
-        if (Number(ceiling) < current) {
-          window.chargePreviewView.bindingId = "riderCeiling";
-        }
-        window.chargePreviewView.forecast = { points: [], minutesToTarget: null };
-      }
       if (mode !== null) {
         LIVE.charge_auto_mode = [mode === "off" ? 0 : 1, "", "charge"];
-        window.chargePreviewView.requestAmps = mode === "off" ? null : current;
-        window.chargePreviewView.forecast = mode === "off" ? null : screenForecast;
+        window.chargePreviewView = structuredClone(mode === "off" ? preset.offView : preset.view);
       }
       for (const socket of liveSockets) {
         socket.deliver(message("snapshot", LIVE));
       }
       return json({
-        state: { mode: mode ?? "automatic", reason: 0, commandedAmps: current },
+        state: mode === "off" ? preset.offState : preset.state,
         message: null,
       });
     }

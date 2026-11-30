@@ -7,7 +7,7 @@ import { monotonicNow, since } from "./clock.js";
 import { request } from "./transport.js";
 
 // The session/status machinery the charge-tab controls share — charge-current.js sets a current,
-// charge-stop.js ends the charge, charge-soc-limit.js sets the SOC limit, charge-auto.js switches
+// charge-stop.js ends the charge, charge-soc-limit.js sets the SOC limit, charge-controls.js switches
 // the automatic controller. Kept in one place so they cannot disagree about when a command may be
 // offered, and so each stays under the file-size line.
 //

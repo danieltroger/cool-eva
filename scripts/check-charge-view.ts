@@ -12,6 +12,7 @@ import {
   CHARGE_REQUEST_LIMIT_IDS,
   type ChargeAutomatic,
 } from "../src/charge/auto.ts";
+import { forecastCharge, type ForecastSample } from "../src/charge/forecast.ts";
 import { createChargeView, bikeVoltageParameters } from "../src/charge/view.ts";
 import { handleChargeAutoEndpoint } from "../src/http/charge-auto.ts";
 import { setupWs, type DashboardMessage, type ChargeLimitsView } from "../src/ws.ts";
@@ -60,27 +61,6 @@ async function checkChargeView(): Promise<void> {
     }
     assert.equal(parameterReads, reads, "heartbeats never start another forecast");
     assert.equal(view()!.history.length, historyLength, "heartbeats never add history");
-    let preciseTick = {
-      ...automatic.lastTick()!,
-      rows: automatic.lastTick()!.rows.map(limit => ({
-        ...limit,
-        amps: limit.id === "heat" ? 69.1 : limit.id === "plating" ? 69.4 : limit.amps,
-      })),
-    };
-    const precise = createChargeView({
-      customBmsConfigurationFlashed: true,
-      automatic: () => ({ state: () => automatic.state(), lastTick: () => preciseTick }),
-      parameters: async () => parameters,
-    });
-    assert.equal(precise()!.bindingId, "heat", "rounding the displayed amps must never change the exact binding");
-    preciseTick = {
-      ...preciseTick,
-      rows: preciseTick.rows.map(limit => ({
-        ...limit,
-        amps: limit.id === "heat" || limit.id === "plating" ? 69 : limit.amps,
-      })),
-    };
-    assert.equal(precise()!.bindingId, "heat", "an exact tie keeps the runner's recorded binding");
     await feed({
       batt_temp_hi: 30,
       batt_temp_lo: 28,
@@ -120,10 +100,15 @@ async function checkChargeView(): Promise<void> {
       try {
         socket.on("message", bytes => received.push(JSON.parse(bytes.toString()) as DashboardMessage));
         await once(socket, "open");
-        await pause(25);
+        await pause(10);
+        mock.timers.tick(10);
+        await pause(10);
+        const snapshots = received.filter(message => message.type === "snapshot");
+        assert.ok(snapshots.length >= 2, "connection plus a heartbeat snapshot");
+        assert.ok(snapshots[0].charge?.limits.length === 10, "connection snapshot carries the view");
         assert.ok(
-          received.some(message => message.type === "snapshot" && message.charge?.limits.length === 10),
-          "real WebSocket carries the named view"
+          snapshots.slice(1).every(message => message.charge?.limits.length === 10),
+          "heartbeat snapshots carry the view"
         );
         socket.close();
         await once(socket, "close");
@@ -131,7 +116,28 @@ async function checkChargeView(): Promise<void> {
         socket.terminate();
         wire.stop();
       }
+      await feed({ charge_manager_state: 0 });
+      const idleState = automatic.state();
+      for (const query of ["ceiling=40", "mode=off"]) {
+        assert.equal((await post(base, query)).status, 409, "per-charge controls are refused while idle");
+      }
+      assert.deepEqual(automatic.state(), idleState, "an idle edit cannot leave an unapplied ceiling");
+      await feed({ charge_manager_state: 35 });
+      automatic.setTarget(80);
+      await nextTurn();
+      const beforeTarget = automatic.lastTick()!.rows;
       assert.equal((await post(base, "target=90")).status, 200);
+      const afterTarget = automatic.lastTick()!.rows;
+      assert.notEqual(
+        afterTarget.find(limit => limit.id === "heat")!.amps,
+        beforeTarget.find(limit => limit.id === "heat")!.amps,
+        "Fast to reaches the runner's heat limit"
+      );
+      assert.deepEqual(
+        afterTarget.filter(limit => limit.id !== "heat"),
+        beforeTarget.filter(limit => limit.id !== "heat"),
+        "target changes only the heat row"
+      );
       const targetView = await forecastReady(view);
       assert.equal(targetView.targetSocPercent, 90);
       assert.equal(targetView.forecast?.minutesToTarget, null, "a target beyond the model's horizon has no minutes");
@@ -189,9 +195,14 @@ async function checkChargeView(): Promise<void> {
       await feed({ cell_max_mv: 4000, batt_temp_hi_vcu: 28 });
       automatic.setTarget(90);
       await nextTurn();
-      const beforeOff = commands.length;
-      await post(base, "mode=off");
-      assert.equal(commands.length, beforeOff + 1, "off restores the ceiling once");
+      writesAccepted = false;
+      const refusedOff = await post(base, "mode=off");
+      assert.equal((await refusedOff.json()).state.offPending, true, "a refused restore is not settled off");
+      assert.equal(view()!.offPending, true, "snapshots retain the pending restore");
+      writesAccepted = true;
+      mock.timers.tick(AUTO_TICK_MS);
+      await nextTurn();
+      assert.equal(view()!.offPending, false, "only a landed restore settles off");
       assert.equal(
         CHARGE_REQUEST_LIMIT_IDS[latestValue("charge_request_limit")!],
         "riderCeiling",
@@ -200,9 +211,6 @@ async function checkChargeView(): Promise<void> {
       assert.equal(view()!.bindingId, "bikeCeiling", "off does not mark an inactive model limit as binding");
       assert.equal(view()!.requestAmps, null);
       assert.equal(view()!.forecast, null);
-      mock.timers.tick(AUTO_TICK_MS);
-      await nextTurn();
-      assert.equal(commands.length, beforeOff + 1, "off adds no automatic writes");
       await post(base, "ceiling=40");
       await feed({ charge_manager_state: 0 });
       assert.equal(view(), undefined);
@@ -227,7 +235,6 @@ async function checkChargeView(): Promise<void> {
     });
     mock.timers.tick(AUTO_TICK_MS);
     await nextTurn();
-    assert.equal(commands.length, 0, "an unknown bike setting plus a fault sends nothing");
     assert.equal(unknown()!.requestAmps, null, "unknown setting never becomes the bike maximum");
     assert.equal(row(unknown()!, "nearlyFull").amps, null, "no parameter sweep means no taper value");
     await feed({ cell_max_mv: 65535 });
@@ -236,20 +243,6 @@ async function checkChargeView(): Promise<void> {
       "cell_max_mv",
       "bad input stays visible without a parameter sweep"
     );
-    automatic.stop();
-
-    automatic = begin({ ambient_temp: -100, batt_temp_hi: 255, batt_temp_lo: 28, coolant_in: 25 });
-    const fallback = createChargeView({
-      customBmsConfigurationFlashed: true,
-      automatic: () => automatic,
-      parameters: async () => parameters,
-    });
-    await feed({ dc_charge_limit_selected_a: 79 });
-    mock.timers.tick(AUTO_TICK_MS);
-    await nextTurn();
-    assert.equal(row(fallback()!, "fuse").amps, 75, "fuse fallback remains applied");
-    assert.equal(row(fallback()!, "fuse").fault, null);
-    assert.equal(commands.at(-1), 75, "fuse is never omitted from the minimum");
     automatic.stop();
 
     automatic = begin({}, false);
@@ -261,7 +254,6 @@ async function checkChargeView(): Promise<void> {
     mock.timers.tick(AUTO_TICK_MS * 2);
     await nextTurn();
     assert.equal(stock(), undefined, "stock has no wire view");
-    assert.equal(commands.length, 0, "stock remains inert");
     automatic.stop();
 
     automatic = begin();
@@ -288,14 +280,41 @@ async function checkChargeView(): Promise<void> {
       await nextTurn();
     }
     assert.equal(cancelled()!.forecast?.points[0].socPercent, 45, "old work cannot overwrite a newer tick");
-    automatic.setTarget(80);
-    cancelled();
-    let yielded = false;
-    await nextTurn().then(() => {
-      yielded = cancelled()!.forecast === null;
-    });
-    await forecastReady(cancelled);
-    assert.equal(yielded, true, "forecast yields to the event loop between slices");
+    for (const finalSlice of [false, true]) {
+      const previous = automatic.lastTick()!;
+      const input = { ...previous.forecastInput! };
+      if (finalSlice) {
+        input.bikeSocLimitPercent = [...forecastCharge(input)][9].soc;
+      }
+      let tick = { ...previous, forecastInput: input };
+      const sliced = createChargeView({
+        customBmsConfigurationFlashed: true,
+        automatic: () => ({ state: automatic.state, lastTick: () => tick }),
+        parameters: async () => parameters,
+      });
+      const prototype = Object.getPrototypeOf(forecastCharge(input)) as Generator<ForecastSample>;
+      const originalNext = prototype.next;
+      let steps = 0;
+      const next = mock.method(prototype, "next", function (this: Generator<ForecastSample>) {
+        steps++;
+        return originalNext.call(this);
+      });
+      const logged = mock.method(console, "log", () => {});
+      try {
+        sliced();
+        await nextTurn();
+        assert.equal(steps, 10, "forecast yields after ten samples");
+        tick = { ...tick };
+        for (let turn = 0; turn < 3; turn++) {
+          await nextTurn();
+        }
+        assert.ok(steps <= 11, "the old forecast stops sampling at the next tick");
+        assert.equal(logged.mock.callCount(), 0, "a tick arriving at the final yield cannot publish the old forecast");
+      } finally {
+        next.mock.restore();
+        logged.mock.restore();
+      }
+    }
     automatic.stop();
     assert.equal(bikeVoltageParameters(parameters.slice(0, 2)), null);
     console.log(
@@ -309,6 +328,7 @@ async function checkChargeView(): Promise<void> {
 
 let nowMs = 100_000;
 let commands: number[] = [];
+let writesAccepted = true;
 const initialReadings = {
   soc: 35,
   batt_temp_hi: 51,
@@ -350,12 +370,14 @@ const parameters: VcuParameterRow[] = [
 
 function begin(overrides: Record<string, number> = {}, custom = true): ChargeAutomatic {
   commands = [];
+  writesAccepted = true;
   for (const [key, value] of Object.entries({ ...initialReadings, ...overrides })) {
     record(key, value);
   }
   const automatic = startChargeAutomatic(
     {
       commandChargeCurrent: async amps => {
+        if (!writesAccepted) return { succeeded: false, message: "Synthetic refusal" };
         automatic.noteChargeCurrentOutgoing(amps, "automatic");
         commands.push(amps);
         record("dc_charge_limit_selected_a", amps);

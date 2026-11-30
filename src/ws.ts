@@ -56,6 +56,7 @@ export interface ChargeCurvePoint {
 }
 
 export interface ChargeLimitsView {
+  offPending?: boolean;
   bindingId: ChargeLimitId;
   /** Null when the control asks nothing: off or not allowed. */
   requestAmps: number | null;

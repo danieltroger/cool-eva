@@ -376,12 +376,7 @@ async function withController(body: () => Promise<void>): Promise<void> {
   }
 }
 
-/**
- * Lets the change batch that `record()` queued as a microtask reach the controller's listener.
- *
- * Not charge-auto-live-harness.ts's identical `settle`: importing it runs that module's top level,
- * which replaces `globalThis.fetch` and pulls in three `public/` modules this check has no use for.
- */
+/** Lets the queued change batch reach the controller listener. */
 function settle(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
