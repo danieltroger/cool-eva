@@ -2,6 +2,7 @@
 import van from "../vendor/van-1.6.1.js";
 import { chargeLimits, connection } from "../lib/store.js";
 import * as units from "../lib/units.js";
+import { chargeControlActive } from "./charge-controls.js";
 
 export function ChargeLimitsView() {
   return div({ class: "view charge-view layout-page layout-stack", "data-view": "chargeLimits" }, () => {
@@ -12,7 +13,7 @@ export function ChargeLimitsView() {
       div(
         { class: "layout-compact-stack" },
         div({ class: "charge-section-title" }, "Limits now"),
-        span({ class: "charge-sub" }, limitSentence(view))
+        span({ class: "charge-sub" }, limitSentence(view, chargeControlActive(true)))
       ),
       div(
         { class: "tile layout-card value-list", "data-charge-limits": "" },
@@ -38,26 +39,35 @@ export function ChargeLimitsView() {
           )
         )
       ),
-      span({ class: "charge-sub" }, "The lowest limit sets the current.")
+      span(
+        {
+          class: "charge-sub",
+          hidden:
+            !chargeControlActive(true) ||
+            view?.requestAmps == null ||
+            !!view?.limits.find(limit => limit.id === view.bindingId)?.fault,
+        },
+        "The lowest limit sets the current."
+      )
     );
   });
 }
 
-/** @param {import("../../src/ws.ts").ChargeLimitsView|null} view */
-export function limitSentence(view) {
+/** @param {import("../../src/ws.ts").ChargeLimitsView|null} view @param {boolean} [automatic] */
+export function limitSentence(view, automatic = false) {
   if (!view) return "—";
-  if (view.requestAmps === null) return "Charge curve off";
+  if (view.requestAmps === null) return automatic ? "—" : "Charge curve off";
   const row = view.limits.find(limit => limit.id === view.bindingId);
-  if (row?.fault) return `${limitLabels[view.bindingId]} · fault`;
+  if (row?.fault) return `${limitLabels[view.bindingId]} · fault · ${row.fault}`;
   const label = ["bikeCeiling", "nearlyFull", "riderCeiling"].includes(view.bindingId)
     ? limitLabels[view.bindingId]
     : `Limited by ${limitLabels[view.bindingId].toLowerCase()}`;
-  return `${label} · ${Math.round(view.requestAmps)} A`;
+  return `${label} · ${Math.round(Math.min(view.requestAmps, row?.amps ?? view.requestAmps))} A`;
 }
 
 /** @param {import("../../src/ws.ts").ChargeLimitView} limit @param {import("../../src/ws.ts").ChargeLimitId} [bindingId] */
 export function limitValue(limit, bindingId) {
-  if (limit.fault) return "fault";
+  if (limit.fault) return `fault · ${limit.fault}`;
   if (limit.id === "station" && bindingId !== "station") return "—";
   if (limit.amps === null) return "—";
   return Number.isFinite(limit.amps) && limit.amps >= 0 ? `${Math.round(limit.amps)} A` : "fault";

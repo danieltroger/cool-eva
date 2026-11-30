@@ -111,17 +111,11 @@ if (ridingFixture.get("fixture") === "all-installed" && chargeScene) {
       window.chargePreviewRequests.push({ action: "automatic", method, query: url.search });
       const response = {
         state: { mode: "automatic", reason: window.chargePreviewAutoReason, commandedAmps: null },
-        reasonText:
-          window.chargePreviewAutoReason === 4
-            ? "Paused after the rider set the current."
-            : "Automatic reduction is active.",
-        floorAmps: 35,
         message: null,
       };
       if (method === "POST") {
         response.state.mode = url.searchParams.get("mode") ?? "off";
         response.state.reason = 0;
-        response.reasonText = "Waiting for the next controller tick.";
       }
       return json(response);
     }
@@ -234,6 +228,9 @@ if (chargeScreen) {
     }
   }
   window.chargePreviewView = structuredClone(preset.view);
+  window.chargePreviewView.targetSocPercent = Number(
+    ridingFixture.get("planning-target") ?? preset.view.targetSocPercent
+  );
   if (chargeScreen === "off") {
     window.chargePreviewView.requestAmps = null;
     window.chargePreviewView.forecast = null;
@@ -249,6 +246,17 @@ if (chargeScreen) {
   const previousChargeFetch = window.fetch;
   window.fetch = async function chargeScreenFetch(input, init = {}) {
     const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    if (url.pathname.endsWith("/charge-auto") && (init.method ?? "GET") === "GET") {
+      return json({
+        state: {
+          mode: "automatic",
+          reason: 0,
+          commandedAmps: current,
+          targetSocPercent: window.chargePreviewView.targetSocPercent,
+        },
+        message: null,
+      });
+    }
     if (url.pathname.endsWith("/charge-auto") && init.method === "POST") {
       const target = url.searchParams.get("target");
       const ceiling = url.searchParams.get("ceiling");
@@ -275,8 +283,6 @@ if (chargeScreen) {
       }
       return json({
         state: { mode: mode ?? "automatic", reason: 0, commandedAmps: current },
-        reasonText: SERVER.chargeAutoReasonText[0],
-        floorAmps: SERVER.chargeAutoFloorAmps,
         message: null,
       });
     }

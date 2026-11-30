@@ -177,7 +177,12 @@ export function dropStuckClients<Client extends BroadcastClient>(
  */
 export const MAX_CLIENT_FRAME_BYTES = 4 * 1024;
 
-export function setupWs(server: Server, heartbeatMs = HEARTBEAT_MS, system?: () => DashboardSystemStatus): WsHandle {
+export function setupWs(
+  server: Server,
+  heartbeatMs = HEARTBEAT_MS,
+  system?: () => DashboardSystemStatus,
+  charge?: () => ChargeLimitsView | undefined
+): WsHandle {
   const wss = new WebSocketServer({ server, maxPayload: MAX_CLIENT_FRAME_BYTES });
   const stuck = new WeakSet<WebSocket>();
 
@@ -209,6 +214,7 @@ export function setupWs(server: Server, heartbeatMs = HEARTBEAT_MS, system?: () 
       ts: Date.now(),
       signals: snapshot(),
       ...(system ? { system: system() } : {}),
+      ...(charge ? { charge: charge() } : {}),
     });
   });
 
@@ -240,7 +246,13 @@ export function setupWs(server: Server, heartbeatMs = HEARTBEAT_MS, system?: () 
     for (const { bufferedAmount } of dropStuckClients(wss.clients, stuck)) {
       console.log(`ws: hung up on a client holding ${bufferedAmount} unsent bytes across two heartbeats`);
     }
-    broadcast({ type: "snapshot", ts: Date.now(), signals: snapshot(), ...(system ? { system: system() } : {}) });
+    broadcast({
+      type: "snapshot",
+      ts: Date.now(),
+      signals: snapshot(),
+      ...(system ? { system: system() } : {}),
+      ...(charge ? { charge: charge() } : {}),
+    });
   }, heartbeatMs);
 
   return {

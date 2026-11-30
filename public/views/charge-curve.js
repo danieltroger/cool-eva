@@ -1,10 +1,10 @@
 // @ts-check
 import van from "../vendor/van-1.6.1.js";
 import { chargeLimits, connection } from "../lib/store.js";
-import { freshValue } from "../lib/reading-status.js";
+import { freshValue, statusWord, worstStatus } from "../lib/reading-status.js";
 import { isPlausible } from "../lib/bounds.js";
 import { showView } from "../lib/router.js";
-import { ChargePlanningControl } from "./charge-controls.js";
+import { ChargePlanningControl, chargeControlActive } from "./charge-controls.js";
 import { limitColor, limitLabels, limitSentence } from "./charge-limits.js";
 
 export function ChargeCurveCard() {
@@ -25,7 +25,7 @@ export function ChargeCurveCard() {
                   showView("chargeLimits");
                 },
               },
-              span(limitSentence(view)),
+              span(limitSentence(view, chargeControlActive(true))),
               span({ class: "chevron", "aria-hidden": "true" }, "›")
             ),
             connection.val === "live" ? CurveDrawing(view) : span({ class: "charge-sub" }, "stale"),
@@ -57,17 +57,30 @@ function CurveDrawing(view) {
   )
     return span({ class: "charge-sub" }, "fault");
   if (!points.length) return span({ hidden: true });
-  const current = view.history.at(-1) ?? view.forecast?.points[0];
-  if (!current) return span({ hidden: true });
-  const maximumAmps = Math.max(100, ...points.map(point => point.amps));
+  const currentSoc = freshValue("soc", true);
+  const currentAmps = freshValue("pack_a", true);
+  if (currentSoc === null || currentAmps === null)
+    return span({ class: "charge-sub" }, statusWord(worstStatus(["soc", "pack_a"], true)));
+  const current = { socPercent: currentSoc, amps: currentAmps };
+  const maximumAmps = Math.max(100, current.amps, ...points.map(point => point.amps));
+  const minimumAmps = Math.min(0, current.amps, ...points.map(point => point.amps));
   const savedLimit = freshValue("charge_soc_limit_pct", true);
   const stop = savedLimit || 100;
-  const nowPosition = horizontal(current.socPercent);
-  const targetPosition = horizontal(view.targetSocPercent);
-  const stopPosition = horizontal(stop);
+  const minimumSoc =
+    Math.min(10, current.socPercent, view.targetSocPercent, stop, ...points.map(point => point.socPercent)) < 10
+      ? 0
+      : 10;
+  const nowPosition = horizontal(current.socPercent, minimumSoc);
+  const targetPosition = horizontal(view.targetSocPercent, minimumSoc);
+  const stopPosition = horizontal(stop, minimumSoc);
   const nearTarget = Math.abs(nowPosition - targetPosition) < 65;
   return drawing.svg(
-    { class: "charge-chart", viewBox: "0 0 342 120", role: "img", "aria-label": "Charge curve in amperes" },
+    {
+      class: "charge-chart",
+      viewBox: "0 0 342 120",
+      role: "img",
+      "aria-label": `Charge curve · Now ${Math.round(current.amps)} A`,
+    },
     stop > view.targetSocPercent
       ? drawing.rect({
           x: targetPosition,
@@ -79,19 +92,24 @@ function CurveDrawing(view) {
           "data-after-target": "",
         })
       : null,
-    ...[0, maximumAmps * 0.4, maximumAmps * 0.8].flatMap(amps => [
-      drawing.line({
-        x1: 28,
-        x2: 332,
-        y1: vertical(amps, maximumAmps),
-        y2: vertical(amps, maximumAmps),
-        stroke: "var(--track)",
-      }),
-      drawing.text({ class: "chart-text", x: 0, y: vertical(amps, maximumAmps) + 4 }, String(Math.round(amps))),
-    ]),
+    ...(minimumAmps < 0 ? [minimumAmps, 0, maximumAmps * 0.8] : [0, maximumAmps * 0.4, maximumAmps * 0.8]).flatMap(
+      amps => [
+        drawing.line({
+          x1: 28,
+          x2: 332,
+          y1: vertical(amps, maximumAmps, minimumAmps),
+          y2: vertical(amps, maximumAmps, minimumAmps),
+          stroke: "var(--track)",
+        }),
+        drawing.text(
+          { class: "chart-text", x: 0, y: vertical(amps, maximumAmps, minimumAmps) + 4 },
+          String(Math.round(amps))
+        ),
+      ]
+    ),
     drawing.text({ class: "chart-text", x: 0, y: 10 }, "A"),
-    ...curvePaths(view.history, maximumAmps, false),
-    ...curvePaths(view.forecast?.points ?? [], maximumAmps, true),
+    ...curvePaths(view.history, maximumAmps, false, minimumAmps, minimumSoc),
+    ...curvePaths(view.forecast?.points ?? [], maximumAmps, true, minimumAmps, minimumSoc),
     drawing.line({
       x1: nowPosition,
       x2: nowPosition,
@@ -112,7 +130,7 @@ function CurveDrawing(view) {
     ),
     drawing.circle({
       cx: nowPosition,
-      cy: vertical(current.amps, maximumAmps),
+      cy: vertical(current.amps, maximumAmps, minimumAmps),
       r: 4,
       fill: "var(--fg)",
       stroke: "var(--tile)",
@@ -138,9 +156,14 @@ function CurveDrawing(view) {
       "Target"
     ),
     drawing.line({ x1: stopPosition, x2: stopPosition, y1: 16, y2: 98, stroke: "var(--sub)" }),
-    ...[10, 40, 60].map(percent =>
+    ...[minimumSoc, 40, 60].map(percent =>
       drawing.text(
-        { class: "chart-text", x: horizontal(percent), y: 115, "text-anchor": percent === 10 ? "start" : "middle" },
+        {
+          class: "chart-text",
+          x: horizontal(percent, minimumSoc),
+          y: 115,
+          "text-anchor": percent === minimumSoc ? "start" : "middle",
+        },
         `${percent}%`
       )
     ),
@@ -151,8 +174,8 @@ function CurveDrawing(view) {
   );
 }
 
-/** @param {ChargeCurvePoint[]} points @param {number} maximumAmps @param {boolean} forecast */
-function curvePaths(points, maximumAmps, forecast) {
+/** @param {ChargeCurvePoint[]} points @param {number} maximumAmps @param {boolean} forecast @param {number} minimumAmps @param {number} minimumSoc */
+function curvePaths(points, maximumAmps, forecast, minimumAmps, minimumSoc) {
   /** @type {{id:import("../../src/ws.ts").ChargeLimitId,points:string[]}[]} */
   const groups = [];
   for (let index = 0; index < points.length - 1; index++) {
@@ -160,10 +183,13 @@ function curvePaths(points, maximumAmps, forecast) {
     const next = points[index + 1];
     let group = groups.at(-1);
     if (!group || group.id !== point.limitId) {
-      group = { id: point.limitId, points: [`${horizontal(point.socPercent)},${vertical(point.amps, maximumAmps)}`] };
+      group = {
+        id: point.limitId,
+        points: [`${horizontal(point.socPercent, minimumSoc)},${vertical(point.amps, maximumAmps, minimumAmps)}`],
+      };
       groups.push(group);
     }
-    group.points.push(`${horizontal(next.socPercent)},${vertical(next.amps, maximumAmps)}`);
+    group.points.push(`${horizontal(next.socPercent, minimumSoc)},${vertical(next.amps, maximumAmps, minimumAmps)}`);
   }
   return groups.map(group =>
     drawing.polyline({
@@ -174,11 +200,11 @@ function curvePaths(points, maximumAmps, forecast) {
     })
   );
 }
-/** @param {number} percent */
-function horizontal(percent) {
-  return 28 + ((percent - 10) / 90) * 304;
+/** @param {number} percent @param {number} minimumSoc */
+function horizontal(percent, minimumSoc) {
+  return 28 + ((percent - minimumSoc) / (100 - minimumSoc)) * 304;
 }
-/** @param {number} amps @param {number} maximumAmps */
-function vertical(amps, maximumAmps) {
-  return 96 - (amps / maximumAmps) * 78;
+/** @param {number} amps @param {number} maximumAmps @param {number} minimumAmps */
+function vertical(amps, maximumAmps, minimumAmps) {
+  return 96 - ((amps - minimumAmps) / (maximumAmps - minimumAmps)) * 78;
 }

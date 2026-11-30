@@ -1,6 +1,6 @@
 // @ts-check
 import van from "../vendor/van-1.6.1.js";
-import { chargeLimits, valueOf } from "../lib/store.js";
+import { chargeLimits, connection, peek, valueOf } from "../lib/store.js";
 import { freshValue } from "../lib/reading-status.js";
 import { writesEnabled, liveCeiling, onChargeSessionEnd } from "../lib/charge-write.js";
 import { settings } from "../lib/settings.js";
@@ -73,6 +73,9 @@ export function ChargeCurveControls() {
 }
 
 export function ChargePlanningControl() {
+  if (!chargeLimits.rawVal) {
+    void readPlanningTarget();
+  }
   return div(
     { class: "planning-row" },
     div(
@@ -103,6 +106,8 @@ export function ChargePlanningControl() {
     span({ class: "planning-estimate", "data-planning-estimate": "" }, () => {
       const view = chargeLimits.val;
       if (!view) return "";
+      if (connection.val !== "live" || (targetDraft.val !== null && Number(targetDraft.val) !== view.targetSocPercent))
+        return "—";
       const minutes = view.forecast?.minutesToTarget;
       return minutes === null || minutes === undefined ? "—" : `≈ ${Math.ceil(minutes)} min`;
     })
@@ -119,16 +124,40 @@ van.derive(() => {
   const view = chargeLimits.val;
   if (view) {
     target.val = view.targetSocPercent;
+    if (Number(targetDraft.val) === view.targetSocPercent) {
+      targetDraft.val = null;
+    }
+    if (Number(ceilingDraft.val) === view.limits.find(limit => limit.id === "riderCeiling")?.amps) {
+      ceilingDraft.val = null;
+    }
   }
 });
 onChargeSessionEnd(() => {
   ceilingDraft.val = null;
 });
 
-function automatic() {
-  if (chargeLimits.val) return chargeLimits.val.requestAmps !== null;
-  const mode = valueOf("charge_auto_mode");
+async function readPlanningTarget() {
+  try {
+    const response = await request("/charge-auto", { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Charge settings returned ${response.status}`);
+    }
+    const payload = /** @type {import("../../src/http/charge-auto.ts").ChargeAutoResponse} */ (await response.json());
+    if (!chargeLimits.rawVal && targetDraft.rawVal === null) {
+      target.val = payload.state.targetSocPercent ?? 80;
+    }
+  } catch (error) {
+    console.warn("charge-control: planning target read failed", error);
+  }
+}
+
+export function chargeControlActive(sampled = false) {
+  const mode = sampled ? peek("charge_auto_mode") : valueOf("charge_auto_mode");
   return mode === null ? settings.val?.active.automaticDcChargingEnabled === true : mode === 1;
+}
+
+function automatic() {
+  return chargeControlActive();
 }
 
 function ceilingEdit() {
@@ -199,10 +228,6 @@ async function postControl(key, value) {
     }
     if (key === "target") {
       target.val = Number(value);
-      targetDraft.val = null;
-    }
-    if (key === "ceiling") {
-      ceilingDraft.val = null;
     }
   } catch (error) {
     failure.val = "Could not reach the Pi.";

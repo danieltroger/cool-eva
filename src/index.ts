@@ -61,6 +61,7 @@ import {
 import { handleFanEndpoint } from "./http/fan.ts";
 import { handleChargeAutoEndpoint } from "./http/charge-auto.ts";
 import { startChargeAutomatic } from "./charge/auto.ts";
+import { createChargeView } from "./charge/view.ts";
 import { defineSignals, record } from "./can/signals.ts";
 import { SIGNALS } from "./can/registry.ts";
 import { startFanControl } from "./fan/control.ts";
@@ -714,7 +715,12 @@ const server = createServer(async (req, res) => {
   res.end("not found\n");
 });
 
-const ws = setupWs(server, undefined, systemStatus);
+const chargeView = createChargeView({
+  customBmsConfigurationFlashed: startup.customBmsConfigurationFlashed,
+  automatic: () => chargeAutomatic,
+  parameters: async () => (await loadLatestSweep(VCU_PARAM_DIR))?.snapshot.rows ?? [],
+});
+const ws = setupWs(server, undefined, systemStatus, chargeView);
 
 // Bind the IPv4 wildcard explicitly. With the host omitted, Node binds the IPv6
 // wildcard `::`, and on the Pi that listens on tcp6 only (netstat shows `:::80`, no

@@ -99,9 +99,11 @@ const curveView: ChargeLimitsView = {
 };
 assert.equal(limitValue({ id: "plating", amps: 597, fault: null }), "597 A");
 assert.equal(limitValue({ id: "tooHot", amps: null, fault: null }), "—");
-assert.equal(limitValue({ id: "heat", amps: 69, fault: "coolant_in" }), "fault");
+assert.equal(limitValue({ id: "heat", amps: 69, fault: "coolant_in" }), "fault · coolant_in");
 assert.equal(limitValue({ id: "station", amps: 125, fault: null }, "heat"), "—");
 assert.equal(limitValue({ id: "station", amps: 31, fault: null }, "station"), "31 A");
 assert.equal(limitSentence(curveView), "Limited by heat · 69 A");
+assert.equal(limitSentence({ ...curveView, requestAmps: 68 }), "Limited by heat · 68 A");
 assert.equal(limitSentence({ ...curveView, requestAmps: null }), "Charge curve off");
 assert.equal(limitSentence(null), "—");
+assert.equal(limitSentence({ ...curveView, requestAmps: null }, true), "—");

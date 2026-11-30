@@ -12,9 +12,62 @@ export async function checkChargeReviewCases(
   capture?: (name: string) => Promise<void>
 ) {
   await checkIdle(page, file, theme);
+  await openPreview(page, file, "#charge", `remembered-target-${theme}`, "&charge-screen=idle&planning-target=90");
+  await waitOnPage(
+    page,
+    "document.querySelector('[name=planning-target]')?.value==='90'",
+    "server's remembered planning target"
+  );
+  await openPreview(page, file, "#charge", `draft-target-${theme}`, "&charge-scene=warm&charge-screen=hot");
+  await evaluateOnPage(
+    page,
+    "(()=>{const field=document.querySelector('[name=planning-target]');field.value='90';field.dispatchEvent(new Event('input',{bubbles:true}));})()"
+  );
+  await evaluateOnPage(page, FRAME);
+  assert.equal(
+    await evaluateOnPage(page, "document.querySelector('[data-planning-estimate]').textContent"),
+    "—",
+    "a draft never borrows the previous target's ETA"
+  );
+  await checkLiveCurveCurrent(page, file, theme);
   await checkRefusedTarget(page, file, theme, capture);
   await checkAcLimits(page, file, theme, capture);
   await checkChargeDirectionAndToggle(page, file, theme, capture);
+}
+
+async function checkLiveCurveCurrent(page: HeadlessPage, file: string, theme: string) {
+  await openPreview(page, file, "#charge", `live-curve-${theme}`, "&charge-scene=warm&charge-screen=hot");
+  for (const [amperes, soc] of [
+    [40, 0],
+    [-100, 35],
+  ]) {
+    await evaluateOnPage(
+      page,
+      `pushPatch({soc:[${soc},'%','battery'],pack_a:[${amperes},'A','battery'],pack_kw:[${(amperes * 326) / 1000},'kW','battery']})`
+    );
+    await evaluateOnPage(page, FRAME);
+    await evaluateOnPage(
+      page,
+      "(()=>{const store=ridingPreview('lib/store.js');store.chargeLimits.val={...store.chargeLimits.rawVal};})()"
+    );
+    await evaluateOnPage(page, FRAME);
+    assert.equal(
+      await evaluateOnPage(
+        page,
+        `document.querySelector('.charge-curve svg').getAttribute('aria-label').includes('Now ${amperes} A')`
+      ),
+      true,
+      "Now uses the accepted current rather than the last tick"
+    );
+    assert.equal(
+      await evaluateOnPage(
+        page,
+        "(()=>{const chart=document.querySelector('.charge-curve svg'),point=chart.querySelector('circle'),bounds=chart.viewBox.baseVal;return point.cx.baseVal.value-point.r.baseVal.value>=0&&point.cy.baseVal.value-point.r.baseVal.value>=0&&point.cx.baseVal.value+point.r.baseVal.value<=bounds.width&&point.cy.baseVal.value+point.r.baseVal.value<=bounds.height;})()"
+      ),
+      true,
+      "accepted SOC and signed current stay inside the plot"
+    );
+  }
 }
 async function checkRefusedTarget(
   page: HeadlessPage,

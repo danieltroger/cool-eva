@@ -2704,6 +2704,14 @@ body {
 .value-list .signal-row:last-child {
   border-bottom: 0;
 }
+.value-list .signal-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.value-list .signal-reading {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
 .confirmation-dialog {
   width: calc(100% - var(--space-5) * 2);
   max-width: 366px;
