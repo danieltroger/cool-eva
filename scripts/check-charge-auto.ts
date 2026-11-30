@@ -56,7 +56,6 @@ import {
   SEPTEMBER_13_SOC,
   SEPTEMBER_13_TICKS,
 } from "./charge-auto-episode.ts";
-import { CHARGE_AUTO_REASON_TEXT } from "../src/http/charge-auto.ts";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -558,22 +557,6 @@ for (const [name, code] of Object.entries(CHARGE_AUTO_REASON)) {
       `§7 CHARGE_AUTO_REASON.${name} = ${code} falls outside bounds.js's rule — the page would reject it as a dead ` +
         `sensor and keep showing the previous reason`
     );
-  }
-}
-
-// ── §8 the dashboard's copy of the reason codes has not drifted ───────────
-//
-// The sentence travels on the wire, so there is one copy of it. This asserts every code has one and
-// that none is left over: a code added to the enum and not to the table renders as a blank line
-// while the controller is doing something.
-for (const [name, code] of Object.entries(CHARGE_AUTO_REASON)) {
-  if (!CHARGE_AUTO_REASON_TEXT[code]) {
-    failures.push(`§8 src/http/charge-auto.ts has no wording for CHARGE_AUTO_REASON.${name} (${code})`);
-  }
-}
-for (const code of Object.keys(CHARGE_AUTO_REASON_TEXT)) {
-  if (!Object.values(CHARGE_AUTO_REASON).includes(Number(code) as never)) {
-    failures.push(`§8 there is wording for reason ${code}, which CHARGE_AUTO_REASON no longer defines`);
   }
 }
 

@@ -16,7 +16,7 @@ export async function checkSocEntryBrowser(page: HeadlessPage, file: string) {
     assert.equal(await evaluateOnPage(page, "document.querySelector('[data-charge-action=limit-read]')"), null);
     assert.equal(
       await evaluateOnPage(page, "document.querySelector('[data-limit-status]').textContent"),
-      "Read from bike",
+      "Stops the charge",
       "A successful opening read uses the approved inline status."
     );
     await evaluateOnPage(

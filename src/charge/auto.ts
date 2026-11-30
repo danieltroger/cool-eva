@@ -14,6 +14,7 @@ import { temperatureHold } from "./limits/temperature-hold.ts";
 import { composeLimits, type ChargeLimitId } from "./limits/compose.ts";
 import { chargeReading, readChargeLimits } from "./readings.ts";
 import { startFuseWatch, updateFuseWatch, type FuseWatch } from "./fuse-watch.ts";
+import { chargeForecastInput, type ChargeTick } from "./view.ts";
 
 // All commands use the existing charge-current write gates and audit path.
 // Applicability, per-charge memory and echo constraints: docs/charge-auto.md.
@@ -33,6 +34,8 @@ export interface ChargeAutoState {
   /** What it last commanded this session, or null. */
   commandedAmps: number | null;
   riderCeilingAmps?: number | null;
+  targetSocPercent?: number;
+  offPending?: boolean;
 }
 
 /** What the controller needs from the write runner, narrowed to the one action it uses. */
@@ -53,6 +56,9 @@ export interface ChargeAutomaticOptions {
 
 export interface ChargeAutomatic {
   state: () => ChargeAutoState;
+  lastTick: () => ChargeTick | null;
+  setTarget: (percent: number) => void;
+  setCeiling: (amps: number) => Promise<string | null>;
   /** Switches the controller on or off from the dashboard. In memory only. */
   setMode: (mode: ChargeAutoMode) => void;
   // Before transmit: the exact echo can arrive inside the write's awaits. A manual write sets
@@ -76,8 +82,28 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     // cannot be driven at all.
     record("charge_auto_mode", CHARGE_AUTO_MODE_CODE.off);
     record("charge_auto_reason", CHARGE_AUTO_REASON.DISABLED);
+    let targetSocPercent = 80;
+    let riderCeilingAmps: number | null = null;
     return {
-      state: () => ({ mode: "off", reason: CHARGE_AUTO_REASON.DISABLED, commandedAmps: null, riderCeilingAmps: null }),
+      state: () => ({
+        mode: "off",
+        reason: CHARGE_AUTO_REASON.DISABLED,
+        commandedAmps: null,
+        riderCeilingAmps,
+        targetSocPercent,
+      }),
+      lastTick: () => null,
+      setTarget: percent => {
+        targetSocPercent = percent;
+      },
+      setCeiling: async amps => {
+        if (!options.customBmsConfigurationFlashed) return "Charge control is unavailable on this bike.";
+        const outcome = await sink.commandChargeCurrent(amps);
+        if (outcome.succeeded) {
+          riderCeilingAmps = amps;
+        }
+        return outcome.succeeded ? null : outcome.message;
+      },
       setMode: () =>
         console.warn(
           "charge-auto: ignoring a mode change — automatic current reduction is not allowed in Settings → Charging"
@@ -99,6 +125,9 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     offWritePending: false,
     fuseWatch: startFuseWatch(),
     faultState: "",
+    targetSocPercent: 80,
+    lastTick: null,
+    session: 0,
     samples: [],
     socSamples: [],
     // Decided here because this is the instant the listener starts; `rememberSoc` says why it
@@ -146,6 +175,19 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
   publishMode(context);
   return {
     state: () => stateOf(context),
+    lastTick: () => context.lastTick,
+    setTarget: percent => {
+      context.targetSocPercent = percent;
+      void runTick(context);
+    },
+    setCeiling: async amps => {
+      context.riderCeilingAmps = amps;
+      if (context.mode === "off") {
+        context.offWritePending = true;
+      }
+      await runTick(context);
+      return null;
+    },
     setMode: mode => {
       const switchingOff = mode === "off" && context.mode !== "off";
       context.offWritePending = mode === "off" && (switchingOff || context.offWritePending);
@@ -186,6 +228,9 @@ interface AutoContext {
   offWritePending: boolean;
   fuseWatch: FuseWatch;
   faultState: string;
+  targetSocPercent: number;
+  lastTick: ChargeTick | null;
+  session: number;
   samples: TemperatureSample[];
   socSamples: SocSample[];
   /** Whether the next SOC reading kept would be this process's first, and so not a crossing. */
@@ -223,6 +268,9 @@ async function runTick(context: AutoContext, sendCommand = true): Promise<void> 
       // so a healthy minimum can rise from it; pacing starts only when our own command lands.
       context.lastCommand = { amps: decision.amps, atMs: monotonicNow() };
       context.commandInForceAmps = decision.amps;
+      if (context.lastTick) {
+        context.lastTick.requestAmps = decision.amps;
+      }
       if (decision.holdAmps !== undefined) {
         context.temperatureHoldAmps = decision.holdAmps;
       }
@@ -268,32 +316,24 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
     nowMs: monotonicNow(),
   };
   const hold = temperatureHold(input, context.temperatureHoldAmps);
-  if (context.mode === "off") {
-    return context.offWritePending &&
-      chargeReading("charge_manager_state").value === CHARGE_MANAGER_STATE_DC &&
-      ceiling !== null &&
-      ceiling >= 1
-      ? {
-          kind: "command",
-          amps: Math.min(ceiling, context.riderCeilingAmps ?? ceiling),
-          reason: CHARGE_AUTO_REASON.DISABLED,
-        }
-      : { kind: "hold", reason: CHARGE_AUTO_REASON.DISABLED };
-  }
   if (chargeReading("charge_manager_state").value !== CHARGE_MANAGER_STATE_DC) {
-    return { kind: "hold", reason: CHARGE_AUTO_REASON.NOT_DC };
+    return { kind: "hold", reason: context.mode === "off" ? CHARGE_AUTO_REASON.DISABLED : CHARGE_AUTO_REASON.NOT_DC };
   }
   if (ceiling === null || ceiling < 1) {
-    return { kind: "hold", reason: CHARGE_AUTO_REASON.NO_CEILING };
+    return {
+      kind: "hold",
+      reason: context.mode === "off" ? CHARGE_AUTO_REASON.DISABLED : CHARGE_AUTO_REASON.NO_CEILING,
+    };
   }
   const fuse = updateFuseWatch(context.fuseWatch, commandInForce(context));
   record("charge_fuse_allowance_a", fuse.amps);
-  const { limits, faults } = readChargeLimits(
+  const { limits, faults, rows } = readChargeLimits(
     ceiling,
     context.riderCeilingAmps ?? ceiling,
     hold,
     fuse,
-    context.options
+    context.options,
+    context.targetSocPercent
   );
   const faultState = [...faults, ...(fuse.fallback === null ? [] : [`fuse fallback: ${fuse.fallback}`])].join("; ");
   if (faultState !== context.faultState) {
@@ -301,9 +341,41 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
     context.faultState = faultState;
   }
   const minimum = composeLimits(limits);
-  record("charge_request_limit", CHARGE_REQUEST_LIMIT_IDS.indexOf(minimum.bindingId));
   const inForce = commandInForce(context);
   let amps = Math.max(1, Math.floor(minimum.amps));
+  const heldByFault = faults.length > 0 && (inForce === null || inForce < amps);
+  const bindingId =
+    context.mode === "off"
+      ? "riderCeiling"
+      : heldByFault
+        ? rows.find(row => row.fault !== null)!.id
+        : minimum.bindingId;
+  context.lastTick = {
+    session: context.session,
+    rows,
+    bindingId,
+    requestAmps: inForce,
+    socPercent: chargeReading("soc").value,
+    deliveredAmps: chargeReading("pack_a").value,
+    forecastInput: chargeForecastInput(
+      context.targetSocPercent,
+      context.riderCeilingAmps ?? ceiling,
+      context.fuseWatch.history
+    ),
+  };
+  if (context.mode === "off") {
+    if (context.offWritePending) {
+      record("charge_request_limit", CHARGE_REQUEST_LIMIT_IDS.indexOf("riderCeiling"));
+    }
+    return context.offWritePending
+      ? {
+          kind: "command",
+          amps: Math.min(ceiling, context.riderCeilingAmps ?? ceiling),
+          reason: CHARGE_AUTO_REASON.DISABLED,
+        }
+      : { kind: "hold", reason: CHARGE_AUTO_REASON.DISABLED };
+  }
+  record("charge_request_limit", CHARGE_REQUEST_LIMIT_IDS.indexOf(bindingId));
   if (faults.length > 0) {
     if (inForce === null) {
       return { kind: "hold", reason: hold.decision.reason };
@@ -363,6 +435,8 @@ function rememberSoc(context: AutoContext, percent: number): void {
 
 // Rings never cross an unplug. The reason is re-decided too (#204); no boundary writes.
 function forgetSession(context: AutoContext): void {
+  context.session += 1;
+  context.lastTick = null;
   context.lastCommand = null;
   context.temperatureHoldAmps = null;
   context.lastSentAmps = null;
@@ -399,6 +473,8 @@ function stateOf(context: AutoContext): ChargeAutoState {
     reason: context.reason,
     commandedAmps: context.lastCommand?.amps ?? null,
     riderCeilingAmps: context.riderCeilingAmps ?? latestValue("fast_dc_limit_max_a"),
+    targetSocPercent: context.targetSocPercent,
+    offPending: context.offWritePending,
   };
 }
 

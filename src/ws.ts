@@ -2,6 +2,9 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { snapshot, onChange, type LiveValue } from "./can/signals.ts";
 import type { KeepAwakeStatus } from "./vcu/keep-awake.ts";
+import type { ChargeLimitId } from "./charge/limits/compose.ts";
+
+export type { ChargeLimitId } from "./charge/limits/compose.ts";
 
 // Event-driven push to the phone dashboard:
 //   • full snapshot on connect
@@ -35,6 +38,33 @@ export interface DashboardMessage {
   ts: number;
   signals: Record<string, LiveValue>;
   system?: DashboardSystemStatus;
+  charge?: ChargeLimitsView;
+}
+
+export interface ChargeLimitView {
+  id: ChargeLimitId;
+  /** Whole amps; null where no value exists. */
+  amps: number | null;
+  /** The signal key whose reading failed, or null. */
+  fault: string | null;
+}
+
+export interface ChargeCurvePoint {
+  socPercent: number;
+  amps: number;
+  limitId: ChargeLimitId;
+}
+
+export interface ChargeLimitsView {
+  offPending?: boolean;
+  bindingId: ChargeLimitId;
+  /** Null when the control asks nothing: off or not allowed. */
+  requestAmps: number | null;
+  targetSocPercent: number;
+  limits: ChargeLimitView[];
+  history: ChargeCurvePoint[];
+  /** Ends at the taper knee or the bike's limit; null when off. */
+  forecast: { points: ChargeCurvePoint[]; minutesToTarget: number | null } | null;
 }
 
 export interface DashboardSystemStatus {
@@ -148,7 +178,12 @@ export function dropStuckClients<Client extends BroadcastClient>(
  */
 export const MAX_CLIENT_FRAME_BYTES = 4 * 1024;
 
-export function setupWs(server: Server, heartbeatMs = HEARTBEAT_MS, system?: () => DashboardSystemStatus): WsHandle {
+export function setupWs(
+  server: Server,
+  heartbeatMs = HEARTBEAT_MS,
+  system?: () => DashboardSystemStatus,
+  charge?: () => ChargeLimitsView | undefined
+): WsHandle {
   const wss = new WebSocketServer({ server, maxPayload: MAX_CLIENT_FRAME_BYTES });
   const stuck = new WeakSet<WebSocket>();
 
@@ -180,6 +215,7 @@ export function setupWs(server: Server, heartbeatMs = HEARTBEAT_MS, system?: () 
       ts: Date.now(),
       signals: snapshot(),
       ...(system ? { system: system() } : {}),
+      ...(charge ? { charge: charge() } : {}),
     });
   });
 
@@ -211,7 +247,13 @@ export function setupWs(server: Server, heartbeatMs = HEARTBEAT_MS, system?: () 
     for (const { bufferedAmount } of dropStuckClients(wss.clients, stuck)) {
       console.log(`ws: hung up on a client holding ${bufferedAmount} unsent bytes across two heartbeats`);
     }
-    broadcast({ type: "snapshot", ts: Date.now(), signals: snapshot(), ...(system ? { system: system() } : {}) });
+    broadcast({
+      type: "snapshot",
+      ts: Date.now(),
+      signals: snapshot(),
+      ...(system ? { system: system() } : {}),
+      ...(charge ? { charge: charge() } : {}),
+    });
   }, heartbeatMs);
 
   return {

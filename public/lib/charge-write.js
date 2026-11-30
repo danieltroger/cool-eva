@@ -5,9 +5,10 @@ import { isStale, valueOf } from "./store.js";
 import { armed } from "./arming.js";
 import { monotonicNow, since } from "./clock.js";
 import { request } from "./transport.js";
+import { chargeSessionType } from "./charge-mode.js";
 
 // The session/status machinery the charge-tab controls share — charge-current.js sets a current,
-// charge-stop.js ends the charge, charge-soc-limit.js sets the SOC limit, charge-auto.js switches
+// charge-stop.js ends the charge, charge-soc-limit.js sets the SOC limit, charge-controls.js switches
 // the automatic controller. Kept in one place so they cannot disagree about when a command may be
 // offered, and so each stays under the file-size line.
 //
@@ -45,10 +46,6 @@ export const CHARGE_SESSION_MAX_AGE_MS = 12_000;
  * them would ask an unreachable Pi ten times a second, which is worse than the bug below.
  */
 export const STATUS_RETRY_MS = 5000;
-
-/** charge_manager_state (0x610 b7) settled values: 0x02 AC, 0x23 DC. */
-const CHARGE_MANAGER_STATE_AC = 0x02;
-const CHARGE_MANAGER_STATE_DC = 0x23;
 
 /**
  * AC ceiling used when the dash has not broadcast ac_charge_ceiling_a this session — the remote
@@ -194,8 +191,7 @@ export function liveChargeType() {
   if (isStale("charge_manager_state", CHARGE_SESSION_MAX_AGE_MS)) {
     return null;
   }
-  const state = valueOf("charge_manager_state");
-  return state === CHARGE_MANAGER_STATE_AC ? "ac" : state === CHARGE_MANAGER_STATE_DC ? "dc" : null;
+  return chargeSessionType(valueOf("charge_manager_state"));
 }
 
 /**

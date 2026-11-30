@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+
+import type { ChargeLimitsView } from "../src/ws.ts";
 import { chargeConfirmationText } from "../public/lib/charge-command-display.js";
 import { chargeEdit } from "../public/lib/charge-edit.js";
 import { canonicalHash, ROUTES, tabFromHash } from "../public/lib/router.js";
 
 assert.deepEqual(
   ROUTES.filter(route => route.tab === "charge").map(route => route.name),
-  ["charge"]
+  ["charge", "chargeLimits"]
 );
 for (const hash of ["#charge/controls", "#charge/pack-cooling", "#CHARGE/CONTROLS"]) {
   assert.deepEqual(canonicalHash(hash), { tab: "charge", view: "charge", rewriteTo: "#charge", named: true });
@@ -83,6 +85,46 @@ assert.deepEqual(
   "A fractional reported setting stays truthful while requests remain whole-numbered."
 );
 
+Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: () => null } });
+const { limitValue, limitSentence } = await import("../public/views/charge-limits.js");
+
+const curveView: ChargeLimitsView = {
+  bindingId: "heat",
+  requestAmps: 69,
+  targetSocPercent: 80,
+  limits: [{ id: "heat", amps: 69, fault: null }],
+  history: [],
+  forecast: { points: [], minutesToTarget: null },
+};
+assert.equal(limitValue({ id: "plating", amps: 597, fault: null }), "597 A");
+assert.equal(limitValue({ id: "tooHot", amps: null, fault: null }), "—");
+assert.equal(limitValue({ id: "heat", amps: 69, fault: "coolant_in" }), "fault · coolant probe");
+assert.equal(limitValue({ id: "station", amps: 125, fault: null }, "heat"), "—");
+assert.equal(limitValue({ id: "station", amps: 31, fault: null }, "station"), "31 A");
+assert.equal(limitSentence(curveView), "Limited by heat · 69 A");
+assert.equal(limitSentence({ ...curveView, requestAmps: 68 }), "Limited by heat · 68 A");
+assert.equal(limitSentence({ ...curveView, requestAmps: null }), "Limited by heat · 69 A");
+assert.equal(limitSentence(null), "—");
+assert.equal(
+  limitSentence({ ...curveView, requestAmps: null, limits: [{ id: "heat", amps: null, fault: null }] }),
+  "—",
+  "off does not invent an unknown allowance"
+);
+assert.equal(limitSentence({ ...curveView, requestAmps: null }, true), "—");
+
+assert.equal(
+  limitSentence({ ...curveView, requestAmps: null, limits: [{ id: "heat", amps: null, fault: "coolant_in" }] }, true),
+  "Heat · fault · coolant probe",
+  "unknown current still names its blocking fault"
+);
+for (const [fault, label] of [
+  ["batt_temp_hi", "pack temperature"],
+  ["batt_temp_lo", "coldest reading"],
+  ["soc", "state of charge"],
+  ["fan_driver_enabled", "fan"],
+]) {
+  assert.equal(limitValue({ id: "heat", amps: null, fault }), `fault · ${label}`);
+}
 console.log(
-  "✓ one Charge route, legacy links, live defaults, stable drafts, no-op suppression and bounded whole-number requests"
+  "✓ Charge and Limits routes, legacy links, live defaults, stable drafts, no-op suppression and bounded whole-number requests"
 );

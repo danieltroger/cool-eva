@@ -393,17 +393,9 @@ __HARNESS__
         message: null,
       };
 
-      /**
-       * The controller's reply, derived from its state exactly as src/http/charge-auto.ts's
-       * respond() derives it — the reason's sentence and the floor are not independent facts.
-       * One function, because the three places that used to do this by hand were the initial
-       * fixture, the scene overlay and the POST handler, and only the first was type-checked.
-       */
       function chargeAutoReply(state, message = null) {
         return {
           state,
-          reasonText: SERVER.chargeAutoReasonText[state.reason] ?? "",
-          floorAmps: SERVER.chargeAutoFloorAmps,
           message,
         };
       }
@@ -418,8 +410,6 @@ __HARNESS__
        */
       const CHARGE_AUTO = {
         state: { mode: "off", reason: SERVER.chargeAutoReason.NOT_DC, commandedAmps: null },
-        reasonText: SERVER.chargeAutoReasonText[SERVER.chargeAutoReason.NOT_DC],
-        floorAmps: SERVER.chargeAutoFloorAmps,
         message: null,
       };
 
@@ -539,12 +529,7 @@ __HARNESS__
        * null for anything it does not know, which falls through to the harness's rejections.
        */
       function pageFetch(url, method, path) {
-        // ⚠️ The fan and the charge controller HOLD what a command did, rather than answering with
-        // the fixture every time. views/fan.js adopts the reply into its own states, so a constant
-        // one springs the slider back to the fixture's duty on every drag; views/charge-auto.js
-        // does the same, so the button would still read "Take the current back" after the tap that
-        // exists to demonstrate it. A preview that undoes the gesture being reviewed is worse than
-        // no preview of it.
+        // Keep the accepted fan duty between gestures; a constant reply would reset the slider.
         if (path === "/fan") {
           if (method !== "POST") {
             return json(FAN);

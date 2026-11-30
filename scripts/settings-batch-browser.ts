@@ -9,7 +9,7 @@ export async function checkSettingsBatchBrowser(page: HeadlessPage, file: string
         page,
         "[...document.querySelectorAll('[data-settings-section]')].map(node=>node.dataset.settingsSection)"
       ),
-      ["phone", "bike", "charging", "connections", "recording", "software", "advanced"]
+      ["phone", "bike", "connections", "recording", "software", "advanced"]
     );
     assert.equal(await evaluateOnPage(page, "document.querySelectorAll('[data-settings-save]').length"), 0);
     assert.equal(
@@ -37,7 +37,7 @@ export async function checkSettingsBatchBrowser(page: HeadlessPage, file: string
         page,
         "[...document.querySelectorAll('[data-settings-section]')].map(node=>node.getBoundingClientRect().left)"
       ),
-      [12, 12, 12, 12, 12, 12, 12],
+      [12, 12, 12, 12, 12, 12],
       "N2: every Settings card uses the shared 12px gutter."
     );
     assert.equal(
@@ -53,13 +53,7 @@ export async function checkSettingsBatchBrowser(page: HeadlessPage, file: string
         page,
         "[...document.querySelectorAll('.settings-page [role=switch]')].map(node=>node.getAttribute('aria-label'))"
       ),
-      [
-        "Coolant probes fitted",
-        "Radiator fan fitted",
-        "Custom BMS already flashed",
-        "Allow automatic current reduction",
-        "Dashboard Bluetooth enabled",
-      ],
+      ["Coolant probes fitted", "Radiator fan fitted", "Custom BMS already flashed", "Dashboard Bluetooth enabled"],
       "Only existing backend choices are rendered."
     );
     assert.equal(
@@ -315,7 +309,7 @@ export async function checkSettingsBatchBrowser(page: HeadlessPage, file: string
     );
   }
   console.log(
-    "  ✓ inline Settings: seven sections, one Save/Cancel, reversible previews, one CAS batch, stable switches, honest failures, current revision, key privacy and read-only recording/folders; both themes"
+    "  ✓ inline Settings: six stock sections, one Save/Cancel, reversible previews, one CAS batch, stable switches, honest failures, current revision, key privacy and read-only recording/folders; both themes"
   );
 }
 

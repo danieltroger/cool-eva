@@ -21,7 +21,6 @@ export async function assertChargeContent(page: HeadlessPage) {
     "[data-charge-action=stop]",
     "input[name=charge-soc-limit-pct]",
     "input[name=charge-current-amps]",
-    "[data-charge-action=automatic]",
   ]);
   const content = await evaluateOnPage(
     page,

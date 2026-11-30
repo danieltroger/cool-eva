@@ -267,32 +267,42 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
     shots,
     "Read failed"
   );
-  await evaluateOnPage(page, `simDestination.openRidingView('charge')`);
+  await evaluateOnPage(page, "simDestination.openRidingView('charge')");
   await evaluateOnPage(
     page,
-    `(async()=>{
-    const writes=await import('/lib/charge-write.js');
-    simStore.apply({type:'patch',ts:Date.now(),signals:{charge_manager_state:{value:35,unit:'',group:'charge',ts:Date.now()}}});
-    writes.applyWriteStatus(await(await fetch('/vcu-write')).json());
-  })()`
+    "(async()=>{const writes=await import('/lib/charge-write.js');writes.applyWriteStatus(await(await fetch('/vcu-write')).json())})()"
   );
-  await refused(
-    page,
-    "/charge-auto",
-    () => button(page, "Resume", false, "document.querySelector('.charge-auto-control')"),
-    "charge-auto",
-    theme,
-    shots,
-    "Unavailable"
-  );
-  assert.equal(
+  assert.equal(await evaluateOnPage(page, "simSettings.settings.rawVal.active.customBmsConfigurationFlashed"), true);
+  for (const [session, contactor] of [
+    [0, 0],
+    [35, 0],
+    [35, 1],
+    [2, 0],
+    [0, 1],
+    [0, 0],
+  ]) {
     await evaluateOnPage(
       page,
-      `document.querySelector('.charge-auto-control [role=status]').title.includes(${JSON.stringify(SIMULATOR_MESSAGE)})`
-    ),
-    true,
-    "The short Charge status retains the simulator's refusal reason in its tooltip."
-  );
+      `simStore.apply({type:'patch',ts:Date.now(),signals:{charge_manager_state:{value:${session},unit:'',group:'charge',ts:Date.now()},fast_dc_contactor:{value:${contactor},unit:'',group:'charge',ts:Date.now()}}})`
+    );
+    await evaluateOnPage(page, "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    assert.deepEqual(
+      await evaluateOnPage(
+        page,
+        "[!!document.querySelector('[name=charge-curve-ceiling]')?.getBoundingClientRect().height,!!document.querySelector('[data-charge-action=automatic]')?.getBoundingClientRect().height]"
+      ),
+      [session === 35, session === 35],
+      "per-charge rows follow the charge-manager session through contactor edges"
+    );
+    assert.deepEqual(
+      await evaluateOnPage(
+        page,
+        "[document.querySelector('.charge-current-control .charge-label')?.textContent??null,!!document.querySelector('.charge-current-control')?.getBoundingClientRect().height]"
+      ),
+      [session === 2 ? "AC current request" : null, session === 2],
+      "a modified bike retains the AC current row and never mounts the DC direct-write row"
+    );
+  }
   await evaluateOnPage(
     page,
     `(async()=>{

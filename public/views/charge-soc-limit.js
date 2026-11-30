@@ -28,7 +28,7 @@ import { chargeFailureText } from "../lib/charge-failure.js";
 export function ChargeSocLimitControl() {
   void ensureWriteStatus();
   return div(
-    { class: "tile layout-card charge-soc-control", hidden: () => !socKnown.val && !writesEnabled() },
+    { class: "layout-field charge-soc-control", hidden: () => !socKnown.val && !writesEnabled() },
     div({ class: "charge-label" }, "Bike’s charge limit"),
     SetRow(),
     Outcome()
@@ -187,7 +187,7 @@ function Outcome() {
         ? statusWord(readingStatus("charge_soc_limit_pct"), "Unavailable")
         : value === 0
           ? "No limit"
-          : "Read from bike";
+          : "Stops the charge";
     }
   );
 }

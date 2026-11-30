@@ -1,4 +1,18 @@
-# Charge page
+# Charge display
+
+Modified bikes receive a named `ChargeLimitsView` in full WebSocket snapshots during a fresh DC session. Stock bikes receive no view and keep the ETA and reported-temperature cards, with the native SOC and current controls. Their automatic row and unused Charging permission section are absent.
+
+The curve plots this charge's sampled current and the model's forecast, with Now, Target, the bike's saved stop, and the shaded remainder. Fast to starts at 80%, survives charges in memory, and changes the heat limit. The bike's SOC setting remains the actual stop. While unplugged, the planning control reads the small state reply once on entry so a page reload retains the server's target. A draft or a disconnected link cannot display an ETA for a different target. Now samples accepted live SOC/current when the snapshot redraws; it does not pretend the previous tick is still the current reading. The rider's ceiling and switch are available only during a DC session; idle requests are refused. The ceiling is memory for this charge; changing it re-decides through the existing write runner. Switching off uses a native dialog and restores the ceiling once before leaving the charge alone. Until that write lands, the row says Not confirmed by the bike yet.
+
+The compact Limits view retains all ten rows, including values above the vehicle ceiling. Values use whole amps, floored after the binding is chosen at full precision. A faulted row has no number and names its failed input in rider words. While that fault prevents a rise, the recorded request limit identifies the fault rather than an unrelated healthy minimum. A missing bike setting stays unknown; the fuse's 75 A fallback remains an applied value. Station is shown only when measured delivery is more than 3 A below the bike's request. Off retains every value but marks only a bike or rider limit as binding. The one minimum note is omitted when off or a fault/unknown request prevents that statement being true.
+
+The snapshot uses the runner's last decision for its control rows and current live bike readings for temperature, taper and ceiling. The taper needs all three stored sweep values; without them it has no value. History adds one point per decision observed by a snapshot. Forecast inputs pass plausibility and freshness gates, use the configured temperature clamp whenever the bus has shown its custom frame, and copy the live fuse history. Forecast work yields after ten samples, replaces an unfinished run at the next decision, and logs elapsed time, including yields, once per charge.
+
+Forecasts stop at 88%, the bike's lower SOC limit, zero current, or the four-hour horizon. They do not predict voltage taper or a station shortfall. At or past the target the label says Target passed; unknown time and a live nearly-full binding show a dash. Off draws history without a forecast. See [charge-limits.md](charge-limits.md), [charge-auto.md](charge-auto.md), and [charge-bike-limits.md](charge-bike-limits.md).
+
+The sections below preserve the replaced display's measurements and failure findings.
+
+## Previous single-page allocation
 
 The approved Charge tab is one scrolling page with no top switch or Controls/Pack subviews. Its DC reading stack contains delivery/SOC, time to the saved limit, the temperature ceiling plot and Stop. Saved SOC limit, current request and automatic reduction follow on the same page. Idle keeps the saved-limit card. Current/Stop retain live-session/write permission and arm/confirm gates; automatic reduction keeps its existing permission toggle. Both retired Charge URLs canonicalise to `#charge`.
 

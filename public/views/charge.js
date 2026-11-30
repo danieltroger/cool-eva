@@ -7,13 +7,14 @@ import { ChargeAcLimits } from "./charge-ac-limits.js";
 import { ChargeGraph } from "./charge-graph.js";
 import { ChargeEtaTile } from "./charge-eta.js";
 import { ChargeStopControl } from "./charge-stop.js";
-import { ChargeAutoControl } from "./charge-auto.js";
+import { ChargeCurveCard } from "./charge-curve.js";
+import { ChargeCurveCeilingControl, ChargeCurveSwitchControl } from "./charge-controls.js";
+import { settings } from "../lib/settings.js";
+import { chargeType } from "../lib/charge-write.js";
 import { ChargeCurrentControl } from "./charge-current.js";
 import { ChargeSocLimitControl, readChargeSocLimitOnEntry } from "./charge-soc-limit.js";
 import { connection } from "../lib/store.js";
 import * as colors from "../lib/colors.js";
-
-const { div, span } = van.tags;
 
 export function ChargeView() {
   void readChargeSocLimitOnEntry();
@@ -28,13 +29,29 @@ export function ChargeView() {
         : div(
             { class: "layout-stack charge-readings" },
             ChargeHero(),
-            ChargeEtaTile(),
-            displayChargeMode.val === "ac" ? ChargeAcLimits() : ChargeGraph(),
+            modifiedCurve() ? ChargeCurveCard() : ChargeEtaTile(),
+            modifiedCurve() ? null : displayChargeMode.val === "ac" ? ChargeAcLimits() : ChargeGraph(),
             ChargeStopControl()
           ),
-    div({ class: "layout-stack charge-controls" }, ChargeSocLimitControl(), ChargeCurrentControl(), ChargeAutoControl())
+    () =>
+      displayChargeMode.val === "none" && settings.val?.active.customBmsConfigurationFlashed
+        ? ChargeCurveCard()
+        : span({ hidden: true }),
+    div(
+      { class: "tile layout-card layout-fields charge-controls", role: "group", "aria-label": "Charge controls" },
+      ChargeSocLimitControl(),
+      () =>
+        modifiedCurve()
+          ? ChargeCurveCeilingControl()
+          : chargeType.val === "ac" || settings.val?.active.customBmsConfigurationFlashed === false
+            ? ChargeCurrentControl()
+            : span({ hidden: true }),
+      () => (modifiedCurve() ? ChargeCurveSwitchControl() : span({ hidden: true }))
+    )
   );
 }
+
+const { div, span } = van.tags;
 
 function ChargeHero() {
   return div(
@@ -90,4 +107,8 @@ function deliveryLabel() {
 function electrical(key, unit) {
   const value = freshValue(key);
   return value === null ? statusWord(readingStatus(key)) : `${Math.round(Math.abs(value))} ${unit}`;
+}
+
+function modifiedCurve() {
+  return settings.val?.active.customBmsConfigurationFlashed === true && chargeType.val === "dc";
 }

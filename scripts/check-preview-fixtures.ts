@@ -304,7 +304,7 @@ async function checkFixtureTypes(source: ts.SourceFile, label: string, mountsThe
   // SERVER is a placeholder the builder substitutes, so the fixtures are checked against the REAL
   // object it will inject — which is also what makes `SERVER.fanReason.DC_SESSION` a typo the
   // fixture cannot get away with.
-  const lines = [`const SERVER = ${JSON.stringify(serverFacts())} as const;`];
+  const lines = [`const SERVER = ${JSON.stringify(await serverFacts())} as const;`];
   for (const fixture of present) {
     const literal = inlined(declarations.get(fixture.constant)!, source, declarations);
     // ⚠️ TWICE, and the second is not redundant. TypeScript's excess-property check only fires on a

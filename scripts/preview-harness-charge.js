@@ -111,17 +111,11 @@ if (ridingFixture.get("fixture") === "all-installed" && chargeScene) {
       window.chargePreviewRequests.push({ action: "automatic", method, query: url.search });
       const response = {
         state: { mode: "automatic", reason: window.chargePreviewAutoReason, commandedAmps: null },
-        reasonText:
-          window.chargePreviewAutoReason === 4
-            ? "Paused after the rider set the current."
-            : "Automatic reduction is active.",
-        floorAmps: 35,
         message: null,
       };
       if (method === "POST") {
         response.state.mode = url.searchParams.get("mode") ?? "off";
         response.state.reason = 0;
-        response.reasonText = "Waiting for the next controller tick.";
       }
       return json(response);
     }
@@ -199,5 +193,67 @@ if (ridingFixture.get("fixture") === "all-installed" && chargeScene) {
       });
     }
     return originalChargeFetch(input, init);
+  };
+}
+
+const chargeScreen = ridingFixture.get("charge-screen");
+if (chargeScreen) {
+  for (const configuration of [SETTINGS.active, SETTINGS.saved]) {
+    configuration.customBmsConfigurationFlashed = true;
+    configuration.coolantProbesEnabled = true;
+    configuration.radiatorFanEnabled = true;
+  }
+  const preset = SERVER.chargeScreens[chargeScreen] ?? SERVER.chargeScreens.hot;
+  const current = preset.view.requestAmps;
+  SOC_LIMIT.pct = 100;
+  Object.assign(LIVE, preset.signals, {
+    pack_a: [current, "A", "battery"],
+    pack_kw: [(current * preset.signals.pack_v[0]) / 1000, "kW", "battery"],
+    charge_cmd_a: [current, "A", "charge"],
+    charge_auto_mode: [chargeScreen === "off" ? 0 : 1, "", "charge"],
+    charge_manager_state: [chargeScreen === "idle" ? 0 : 35, "", "charge"],
+    fast_dc_contactor: [chargeScreen === "idle" ? 0 : 1, "", "charge"],
+    bms_state_charge: [0, "", "battery"],
+    bms_state_trickle: [0, "", "battery"],
+    bms_state_maintenance: [0, "", "battery"],
+  });
+  window.chargePreviewView = structuredClone(chargeScreen === "off" ? preset.offView : preset.view);
+  window.chargePreviewView.targetSocPercent = Number(
+    ridingFixture.get("planning-target") ?? preset.view.targetSocPercent
+  );
+  const originalChargeMessage = message;
+  message = function chargeScreenMessage(type, readings) {
+    const snapshot = originalChargeMessage(type, readings);
+    return type === "snapshot" && chargeScreen !== "idle"
+      ? { ...snapshot, charge: window.chargePreviewView }
+      : snapshot;
+  };
+  const previousChargeFetch = window.fetch;
+  window.fetch = async function chargeScreenFetch(input, init = {}) {
+    const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    if (url.pathname.endsWith("/charge-auto") && (init.method ?? "GET") === "GET") {
+      return json({
+        state: {
+          ...preset.state,
+          targetSocPercent: window.chargePreviewView.targetSocPercent,
+        },
+        message: null,
+      });
+    }
+    if (url.pathname.endsWith("/charge-auto") && init.method === "POST") {
+      const mode = url.searchParams.get("mode");
+      if (mode !== null) {
+        LIVE.charge_auto_mode = [mode === "off" ? 0 : 1, "", "charge"];
+        window.chargePreviewView = structuredClone(mode === "off" ? preset.offView : preset.view);
+      }
+      for (const socket of liveSockets) {
+        socket.deliver(message("snapshot", LIVE));
+      }
+      return json({
+        state: mode === "off" ? preset.offState : preset.state,
+        message: null,
+      });
+    }
+    return previousChargeFetch(input, init);
   };
 }

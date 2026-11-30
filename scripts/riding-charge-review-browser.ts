@@ -12,9 +12,94 @@ export async function checkChargeReviewCases(
   capture?: (name: string) => Promise<void>
 ) {
   await checkIdle(page, file, theme);
+  await openPreview(page, file, "#charge", `remembered-target-${theme}`, "&charge-screen=idle&planning-target=90");
+  await waitOnPage(
+    page,
+    "document.querySelector('[name=planning-target]')?.value==='90'",
+    "server's remembered planning target"
+  );
+  assert.equal(
+    await evaluateOnPage(page, "document.querySelector('[name=charge-curve-ceiling],[data-charge-action=automatic]')"),
+    null,
+    "idle offers no per-charge controls"
+  );
+  await openPreview(page, file, "#charge", `draft-target-${theme}`, "&charge-scene=warm&charge-screen=hot");
+  await evaluateOnPage(
+    page,
+    "(()=>{const field=document.querySelector('[name=planning-target]');field.value='90';field.dispatchEvent(new Event('input',{bubbles:true}));})()"
+  );
+  await evaluateOnPage(page, FRAME);
+  assert.equal(
+    await evaluateOnPage(page, "document.querySelector('[data-planning-estimate]').textContent"),
+    "—",
+    "a draft never borrows the previous target's ETA"
+  );
+  await checkLiveCurveCurrent(page, file, theme);
   await checkRefusedTarget(page, file, theme, capture);
   await checkAcLimits(page, file, theme, capture);
   await checkChargeDirectionAndToggle(page, file, theme, capture);
+}
+
+async function checkLiveCurveCurrent(page: HeadlessPage, file: string, theme: string) {
+  await openPreview(page, file, "#charge", `live-curve-${theme}`, "&charge-scene=warm&charge-screen=hot");
+  for (const [amperes, soc] of [
+    [40, 0],
+    [-100, 35],
+  ]) {
+    await evaluateOnPage(
+      page,
+      `pushPatch({soc:[${soc},'%','battery'],pack_a:[${amperes},'A','battery'],pack_kw:[${(amperes * 326) / 1000},'kW','battery']})`
+    );
+    await evaluateOnPage(page, FRAME);
+    await evaluateOnPage(
+      page,
+      "(()=>{const store=ridingPreview('lib/store.js');store.chargeLimits.val={...store.chargeLimits.rawVal};})()"
+    );
+    await evaluateOnPage(page, FRAME);
+    assert.equal(
+      await evaluateOnPage(
+        page,
+        `document.querySelector('.charge-curve svg').getAttribute('aria-label').includes('Now ${amperes} A')`
+      ),
+      true,
+      "Now uses the accepted current rather than the last tick"
+    );
+    assert.equal(
+      await evaluateOnPage(
+        page,
+        "(()=>{const chart=document.querySelector('.charge-curve svg'),point=chart.querySelector('circle'),bounds=chart.viewBox.baseVal;return point.cx.baseVal.value-point.r.baseVal.value>=0&&point.cy.baseVal.value-point.r.baseVal.value>=0&&point.cx.baseVal.value+point.r.baseVal.value<=bounds.width&&point.cy.baseVal.value+point.r.baseVal.value<=bounds.height;})()"
+      ),
+      true,
+      "accepted SOC and signed current stay inside the plot"
+    );
+  }
+  await evaluateOnPage(
+    page,
+    "(()=>{const store=ridingPreview('lib/store.js');store.chargeLimits.val={...store.chargeLimits.rawVal,limits:store.chargeLimits.rawVal.limits.map(limit=>limit.id==='riderCeiling'?{...limit,amps:40}:limit)};})()"
+  );
+  await evaluateOnPage(page, FRAME);
+  await evaluateOnPage(
+    page,
+    "(()=>{const field=document.querySelector('[name=charge-curve-ceiling]');field.value='30';field.dispatchEvent(new Event('input',{bubbles:true}));const store=ridingPreview('lib/store.js');store.chargeLimits.val={...store.chargeLimits.rawVal,limits:store.chargeLimits.rawVal.limits.map(limit=>limit.id==='riderCeiling'?{...limit,amps:80}:limit)};})()"
+  );
+  await evaluateOnPage(page, FRAME);
+  assert.equal(
+    await evaluateOnPage(page, "document.querySelector('[name=charge-curve-ceiling]').value"),
+    "80",
+    "a changed server ceiling clears an unapplied draft"
+  );
+  for (const soc of [80, 82, 89]) {
+    await evaluateOnPage(
+      page,
+      `(()=>{pushPatch({soc:[${soc},'%','battery']});const store=ridingPreview('lib/store.js');store.chargeLimits.val={...store.chargeLimits.rawVal};})()`
+    );
+    await evaluateOnPage(page, FRAME);
+    assert.equal(
+      await evaluateOnPage(page, "document.querySelector('[data-planning-estimate]').textContent"),
+      "Target passed",
+      "at and beyond the target never shows zero or unknown minutes"
+    );
+  }
 }
 async function checkRefusedTarget(
   page: HeadlessPage,
@@ -26,7 +111,7 @@ async function checkRefusedTarget(
   await evaluateOnPage(page, `ridingPreview('lib/theme.js').themePreference.val=${JSON.stringify(theme)}`);
   await waitOnPage(
     page,
-    "document.querySelector('[data-current-status]')?.textContent==='Bike requests 32 A'",
+    "document.querySelector('[data-current-status]')?.textContent==='Set on bike'",
     "held current request"
   );
   await evaluateOnPage(
@@ -153,8 +238,9 @@ async function checkAcLimits(
       "An AC allowance never uses the DC temperature curve."
     );
     assert.equal(
-      await evaluateOnPage(page, "document.querySelector('.charge-auto-control').getBoundingClientRect().height"),
-      0
+      await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]')"),
+      null,
+      "AC has no automatic DC control"
     );
     assert.equal(
       await evaluateOnPage(page, "document.querySelector('.charge-current-control .charge-label').textContent"),
@@ -200,25 +286,56 @@ async function checkChargeDirectionAndToggle(
       await capture(`charge-power-out-${theme}`);
     }
   }
-  await openPreview(page, file, "#charge", `active-toggle-${theme}`, "&charge-scene=warm");
+  assert.equal(
+    await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]')"),
+    null,
+    "A stock bike has no automatic control."
+  );
+  await openPreview(page, file, "#charge", `active-toggle-${theme}`, "&charge-scene=warm&charge-screen=hot");
   await waitOnPage(
     page,
-    "document.querySelector('[data-auto-status]')?.textContent==='Paused for this charge'",
-    "paused controller"
+    "document.querySelector('[data-auto-status]')?.textContent==='Only disable in emergencies'",
+    "optimised curve"
   );
+  await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]').click()");
+  await waitOnPage(page, "!!document.querySelector('dialog[open]')", "native confirmation");
   assert.equal(
-    await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]').textContent"),
-    "Resume"
+    await evaluateOnPage(page, "ridingPreview('lib/store.js').chargeLimits.rawVal.requestAmps"),
+    69,
+    "Opening the warning changes no current."
   );
-  await evaluateOnPage(page, "chargePreviewAutoReason=0;pushPatch({charge_auto_reason:[0,'','charge']})");
+  await evaluateOnPage(page, "document.querySelector('dialog .service-danger').click()");
   await waitOnPage(
     page,
-    "document.querySelector('[data-auto-status]')?.textContent==='Active for this charge'",
-    "active controller"
+    "document.querySelector('[data-auto-status]')?.textContent==='Off for this charge'",
+    "confirmed off"
   );
+  assert.equal(await evaluateOnPage(page, "ridingPreview('lib/store.js').chargeLimits.rawVal.forecast"), null);
   assert.equal(
-    await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]').textContent"),
-    "Switch off"
+    await evaluateOnPage(
+      page,
+      "document.querySelector('.charge-curve a').textContent.includes('Vehicle ceiling · 80 A')"
+    ),
+    true,
+    "off names the current limit"
+  );
+  await evaluateOnPage(
+    page,
+    "ridingPreview('lib/store.js').chargeLimits.val=structuredClone(SERVER.chargeScreens.hot.pendingOffView)"
+  );
+  await waitOnPage(
+    page,
+    "document.querySelector('[data-auto-status]')?.textContent==='Not confirmed by the bike yet.'",
+    "a refused restore stays unconfirmed"
+  );
+  await evaluateOnPage(
+    page,
+    "ridingPreview('lib/store.js').chargeLimits.val=structuredClone(SERVER.chargeScreens.hot.offView)"
+  );
+  await waitOnPage(
+    page,
+    "document.querySelector('[data-auto-status]')?.textContent==='Off for this charge'",
+    "a landed retry settles off"
   );
   await assertChargeLayout(page);
   if (capture) {
@@ -262,9 +379,9 @@ async function checkIdle(page: HeadlessPage, file: string, theme: string) {
   assert.deepEqual(
     await evaluateOnPage(
       page,
-      "[...document.querySelectorAll('.charge-view .tile')].filter(element=>element.getBoundingClientRect().height>0).map(element=>element.classList.contains('charge-idle')?'idle':element.classList.contains('charge-soc-control')?'limit':element.className)"
+      "[...document.querySelectorAll('.charge-view .tile')].filter(element=>element.getBoundingClientRect().height>0).map(element=>element.classList.contains('charge-idle')?'idle':element.classList.contains('charge-controls')?'controls':element.className)"
     ),
-    ["idle", "limit"]
+    ["idle", "controls"]
   );
   assert.equal(
     await evaluateOnPage(page, "document.querySelector('[data-charge-power],.charge-chart,[data-charge-eta]')"),

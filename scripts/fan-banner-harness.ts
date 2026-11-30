@@ -12,7 +12,7 @@ import { foldFanAnnouncement } from "../public/lib/announce.js";
 // had grown a second subject: "the banner names the duty the fan was asked for" stayed there,
 // and "a mode publish racing an in-flight command" became ./check-fan-race.ts. A check runs
 // its assertions at module scope, so one cannot import from another and the shared parts have
-// to live where neither owns them. ./charge-auto-live-harness.ts was lifted out the same way.
+// to live where neither owns them.
 //
 // ⚠️ The bus runs on import and is never stopped mid-test: `speed_can_kmh` has a 500 ms window
 // (src/fan/gesture.ts STATIONARY_MAX_AGE_MS) and *off* is unreachable without a fresh one, so
