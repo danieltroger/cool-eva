@@ -766,7 +766,12 @@ const chargeAutomatic = startChargeAutomatic(
         : { succeeded: false, message: answer.reason };
     },
   },
-  { enabled: CHARGE_AUTO_ENABLED }
+  {
+    enabled: CHARGE_AUTO_ENABLED,
+    customBmsConfigurationFlashed: startup.customBmsConfigurationFlashed,
+    coolantProbesEnabled: startup.coolantProbesEnabled,
+    radiatorFanEnabled: startup.radiatorFanEnabled,
+  }
 );
 console.log(
   CHARGE_AUTO_ENABLED

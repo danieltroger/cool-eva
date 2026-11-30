@@ -56,7 +56,6 @@ import {
   SEPTEMBER_13_SOC,
   SEPTEMBER_13_TICKS,
 } from "./charge-auto-episode.ts";
-import { REASON_RIDER, toggleAction } from "../public/views/charge-auto.js";
 import { CHARGE_AUTO_REASON_TEXT } from "../src/http/charge-auto.ts";
 import { mkdtemp, rm } from "fs/promises";
 import { tmpdir } from "os";
@@ -64,12 +63,9 @@ import { join } from "path";
 import { CHARGE_MANAGER_STATE_DC } from "../src/fan/curve.ts";
 import { defineSignals, latestValue, record } from "../src/can/signals.ts";
 import { SIGNALS } from "../src/can/registry.ts";
-import { AUTO_TICK_MS, startChargeAutomatic } from "../src/charge/auto.ts";
+import { startChargeAutomatic } from "../src/charge/auto.ts";
 import { createVcuWriteRunner } from "../src/vcu/write-runner.ts";
-import { mock } from "node:test";
 import assert from "node:assert/strict";
-import { ARCHIVE_SESSIONS } from "./charge-archive-sessions.ts";
-import { replayOpenLoop } from "./charge-auto-archive.ts";
 import { temperatureHold } from "../src/charge/limits/temperature-hold.ts";
 
 // The automatic DC charge-current controller, driven through the three real stops of 2026-09-07 and
@@ -581,53 +577,6 @@ for (const code of Object.keys(CHARGE_AUTO_REASON_TEXT)) {
   }
 }
 
-// ── §9 taking the controller back is ONE tap ───────────────────────────────
-//
-// ⚠️ While stood down the effective mode is still `automatic`, so a plain on/off toggle reads
-// "Switch off for this charge" — the opposite of what the rider wants — and taking it back means
-// tapping off and then on, two taps through a label that says the wrong thing. All three states are
-// asserted, because the middle one is the whole point and the other two are what it must not break.
-/** Any floor; the sentence is what is under test, not the number in it. */
-const FLOOR_FOR_TEXT = 35;
-
-const RETAKE_CASES = [
-  { name: "stood down by the rider", mode: "automatic" as const, reason: CHARGE_AUTO_REASON.RIDER, posts: "automatic" },
-  { name: "running normally", mode: "automatic" as const, reason: CHARGE_AUTO_REASON.CLOSING, posts: "off" },
-  { name: "switched off", mode: "off" as const, reason: CHARGE_AUTO_REASON.DISABLED, posts: "automatic" },
-];
-// ⚠️ FIRST: the page cannot import the enum (no build step), so it keeps a hand-copied `4`. Feeding
-// that same constant in as the input would assert it against itself — set it to 12 and every other
-// assertion here stays green while the feature is silently dead on the bike.
-if (REASON_RIDER !== CHARGE_AUTO_REASON.RIDER) {
-  failures.push(
-    `§9 public/views/charge-auto.js's REASON_RIDER is ${REASON_RIDER}, but CHARGE_AUTO_REASON.RIDER is ` +
-      `${CHARGE_AUTO_REASON.RIDER} — the page would never offer to take the controller back`
-  );
-}
-const labels = new Set<string>();
-for (const retake of RETAKE_CASES) {
-  const action = toggleAction(retake.mode, retake.reason, FLOOR_FOR_TEXT);
-  labels.add(action.label);
-  if (action.mode !== retake.posts) {
-    failures.push(`§9 ${retake.name}: the button POSTs mode=${action.mode}, expected ${retake.posts}`);
-  }
-  if (action.note.length === 0) {
-    failures.push(`§9 ${retake.name}: no sentence under the button saying what it will do`);
-  }
-}
-if (labels.size !== RETAKE_CASES.length) {
-  failures.push(
-    `§9 the three states share ${RETAKE_CASES.length - labels.size + 1} label(s) — a rider stood down would be ` +
-      `offered the same words as one running normally, which is the two-tap trap this replaced`
-  );
-}
-// ⚠️ And that the stood-down case is not merely the off-state's wording reused: it must say the
-// controller stopped BECAUSE the rider set a current, or the button is honest and the note is not.
-const stoodDown = toggleAction("automatic", CHARGE_AUTO_REASON.RIDER, FLOOR_FOR_TEXT);
-if (!/you set the current/i.test(stoodDown.note)) {
-  failures.push(`§9 the stood-down note does not say why the Pi stopped: "${stoodDown.note}"`);
-}
-
 // ── §10 the setpoint, using translated thermal episodes ──────────────────
 //
 // The archived slopes and timings are shifted to the current target. This preserves the
@@ -795,7 +744,10 @@ const crossings = crossed.length;
   // The write runner appends an audit record per command, so it needs somewhere to put them.
   // Removed at the end of the section rather than left behind once per run.
   const auditDirectory = await mkdtemp(join(tmpdir(), "charge-auto-check-"));
-  const automatic = startChargeAutomatic({ commandChargeCurrent: async () => ({ succeeded: true, message: "" }) });
+  const automatic = startChargeAutomatic(
+    { commandChargeCurrent: async () => ({ succeeded: true, message: "" }) },
+    { customBmsConfigurationFlashed: true }
+  );
   const runner = createVcuWriteRunner({
     // Nothing here drives clear-dtcs, so the hold is granted and never used.
     holdPoller: () => Promise.resolve({ release: () => {} }),
@@ -822,41 +774,15 @@ const crossings = crossed.length;
   if (!answer.ok) {
     failures.push(`§12 the stubbed charge-current command did not reach the bus: ${answer.reason}`);
   }
-  if (automatic.state().reason === CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      "§12 the controller stood itself down on the echo of its OWN command — this is #186 defect 1, and it is " +
-        "what happens whenever the sent value is recorded after `sendChargeCommand` rather than before it"
-    );
-  }
-  // ⚠️ And the half the narrowing must NOT take away: a current the rider set BY HAND, from the
-  // phone, still stands the controller down unconditionally. Deleting that path left all 45 checks
-  // green before this assertion existed, which made "the rider always wins" a claim with no test.
+  assert.equal(automatic.state().riderCeilingAmps, 75, "our own echo must not lower the rider ceiling");
   const byHand = await runner.perform({ kind: "charge-current", amps: 52, origin: "manual" });
   await settleBatches();
-  if (!byHand.ok) {
-    failures.push(`§12 the stubbed hand-set command did not reach the bus: ${byHand.reason}`);
-  }
-  if (automatic.state().reason !== CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      `§12 a charge current set BY HAND must stand the controller down whatever the echo says — that path is ` +
-        `unambiguous and the narrowing is only about the bus. Got reason ${automatic.state().reason}`
-    );
-  }
-  // Taking it back is one tap, and it must clear what the hand-set command latched.
-  automatic.setMode("automatic");
-  if (automatic.state().reason === CHARGE_AUTO_REASON.RIDER) {
-    failures.push("§12 switching back to automatic did not clear the hand-set stand-down");
-  }
-
-  // And the other half: a setpoint that is NOT ours is still the rider, or the feature is gone.
+  assert.ok(byHand.ok, "manual write reaches the existing command path");
+  assert.equal(automatic.state().riderCeilingAmps, 52, "manual write sets the rider ceiling");
+  assert.equal(automatic.state().mode, "automatic", "manual write leaves the control running");
   record("dc_charge_limit_selected_a", 62);
   await settleBatches();
-  if (automatic.state().reason !== CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      `§12 a setpoint of 62 A after we commanded 45 A is the rider turning the dial and must stand the ` +
-        `controller down, got reason ${automatic.state().reason}`
-    );
-  }
+  assert.equal(automatic.state().riderCeilingAmps, 62, "non-echo dial sets the rider ceiling");
   automatic.stop();
   await rm(auditDirectory, { recursive: true, force: true });
 }
@@ -1332,12 +1258,15 @@ function settleBatches(): Promise<void> {
 {
   defineSignals(SIGNALS);
   const commanded: number[] = [];
-  const automatic = startChargeAutomatic({
-    commandChargeCurrent: async amps => {
-      commanded.push(amps);
-      return { succeeded: true, message: "" };
+  const automatic = startChargeAutomatic(
+    {
+      commandChargeCurrent: async amps => {
+        commanded.push(amps);
+        return { succeeded: true, message: "" };
+      },
     },
-  });
+    { customBmsConfigurationFlashed: true }
+  );
   // ⚠️ §12 left `charge_manager_state` at DC and record() notifies only when a value MOVES, so a
   // DC written here would produce no batch and no edge. Off first, then on, and each transition
   // below is a real one.
@@ -1354,17 +1283,10 @@ function settleBatches(): Promise<void> {
   record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
   await settleBatches();
 
-  // A stand-down, so the reason under test is one that can only have come from THIS session.
-  // ⚠️ 58 and not 62: §12 leaves the setpoint at 62, and record() notifies only on a MOVE, so 62
-  // here would be silent and the stand-down would never fire. The same trap as the session state
-  // above, one signal over.
   record("dc_charge_limit_selected_a", 58);
   await settleBatches();
-  if (automatic.state().reason !== CHARGE_AUTO_REASON.RIDER) {
-    failures.push(
-      `§19 (setting up) a setpoint of 58 A should stand the controller down, got ${automatic.state().reason}`
-    );
-  }
+  assert.equal(automatic.state().riderCeilingAmps, 58);
+  commanded.length = 0;
 
   // The cable out.
   record("charge_manager_state", 0);
@@ -1582,9 +1504,11 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
   );
 }
 
-// ── §22 the real runner and the standalone rule command the same archive ──
+// ── §22 the hold adapter keeps its own value and names its fault ──────────
 {
   const holdInput = { ...HEALTHY };
+  const initialHold = temperatureHold({ ...holdInput, samples: [], commandedAmps: null }, null);
+  assert.deepEqual([initialHold.amps, initialHold.fault], [null, null], "uninitialised hold does not limit");
   holdInput.packTemperatureC = CLIFF_C;
   assert.equal(temperatureHold({ ...holdInput, commandedAmps: 70 }, 60).amps, 45);
   assert.equal(temperatureHold({ ...holdInput, commandedAmps: 60 }, 70).amps, 45);
@@ -1596,114 +1520,6 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
   holdInput.packTemperatureC = null;
   const fault = temperatureHold(holdInput, 60);
   assert.deepEqual([fault.fault, fault.amps], ["batt_temp_hi", 60]);
-  let replayNowMs = 0;
-  let commands: { atMs: number; amps: number }[] = [];
-  let expectedCommandCount = 0;
-  let refuseNextCommand = false;
-  const archiveSignals = SIGNALS.map(definition =>
-    definition.key === "batt_temp_hi" || definition.key === "soc" ? { ...definition, deadband: -1 } : definition
-  );
-  Object.defineProperty(performance, "now", { configurable: true, value: () => replayNowMs });
-  mock.timers.enable({ apis: ["setInterval"] });
-  try {
-    record("soc", 0);
-    await Promise.resolve();
-    const automatic = startChargeAutomatic({
-      commandChargeCurrent: async amps => {
-        commands.push({ atMs: replayNowMs, amps });
-        const succeeded = !refuseNextCommand;
-        refuseNextCommand = false;
-        return { succeeded, message: succeeded ? "" : "synthetic refusal" };
-      },
-    });
-    try {
-      for (const session of ARCHIVE_SESSIONS) {
-        const sessionStartedAtMs = replayNowMs;
-        commands = [];
-        defineSignals(SIGNALS);
-        record("charge_manager_state", 0);
-        record("soc", 0);
-        record("fast_dc_target_a", 0);
-        await Promise.resolve();
-        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
-        record("fast_dc_limit_max_a", session.ceilingAmps);
-        await Promise.resolve();
-        const series = [
-          ["batt_temp_hi", session.temperature],
-          ["soc", session.soc],
-          ["fast_dc_target_a", session.requested],
-        ];
-        const events = series
-          .flatMap(([key, packed]) =>
-            (packed ? packed.split(" ") : []).map(entry => {
-              const [atMs, value] = entry.split(":").map(Number);
-              return { key, atMs, value };
-            })
-          )
-          .sort((left, right) => left.atMs - right.atMs);
-        let nextEvent = 0;
-        for (let tickAtMs = AUTO_TICK_MS; tickAtMs <= session.spanMs; tickAtMs += AUTO_TICK_MS) {
-          // These are already logged change events, including repeated values across resets.
-          defineSignals(archiveSignals);
-          while (nextEvent < events.length && events[nextEvent].atMs <= tickAtMs) {
-            const event = events[nextEvent++];
-            replayNowMs = sessionStartedAtMs + event.atMs;
-            record(event.key, event.value);
-            await Promise.resolve();
-          }
-          replayNowMs = sessionStartedAtMs + tickAtMs;
-          defineSignals(SIGNALS);
-          for (const key of [
-            "batt_temp_hi",
-            "soc",
-            "fast_dc_target_a",
-            "charge_manager_state",
-            "fast_dc_limit_max_a",
-          ]) {
-            const value = latestValue(key);
-            if (value !== null) {
-              record(key, value);
-            }
-          }
-          await Promise.resolve();
-          mock.timers.tick(AUTO_TICK_MS);
-          await Promise.resolve();
-        }
-        const expected = replayOpenLoop(session, AUTO_TICK_MS / 1000).commandsAt.map(({ atMs, amps }) => ({
-          atMs: sessionStartedAtMs + atMs,
-          amps,
-        }));
-        expectedCommandCount += expected.length;
-        if (JSON.stringify(commands) !== JSON.stringify(expected)) {
-          failures.push(
-            `§22 ${session.name}: runner ${JSON.stringify(commands)} differs from rule ${JSON.stringify(expected)}`
-          );
-        }
-      }
-      assert.ok(expectedCommandCount > 0, "expected archive commands must not be empty");
-      commands = [];
-      refuseNextCommand = true;
-      record("charge_manager_state", 0);
-      await Promise.resolve();
-      for (let tick = 0; tick < 3; tick += 1) {
-        replayNowMs += AUTO_TICK_MS;
-        record("batt_temp_hi", CLIFF_C);
-        record("fast_dc_limit_max_a", 75);
-        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
-        await Promise.resolve();
-        mock.timers.tick(AUTO_TICK_MS);
-        await Promise.resolve();
-      }
-      const attemptedAmps = commands.map(command => command.amps);
-      assert.deepEqual(attemptedAmps, [60, 60, 45]);
-    } finally {
-      automatic.stop();
-    }
-  } finally {
-    mock.timers.reset();
-    defineSignals(SIGNALS);
-    Reflect.deleteProperty(performance, "now");
-  }
 }
 
 if (failures.length > 0) {
@@ -1723,10 +1539,9 @@ console.log(
     `stuck at the floor can do; the floor stays above the ${breakEven.toFixed(1)} A break-even; the step varies ` +
     `with the error down to ${finestStep} A unclamped and reverses at worst ${worstReversals} times against the ` +
     `5 A ratchet's ${SHIPPED_WORST_REVERSALS}; every branch is exercised, every reason code is inside bounds.js ` +
-    `and has wording, and taking the controller back is one tap; against translated synthetic episodes a pack at ${TARGET_C} °C ` +
+    `and has wording; against translated synthetic episodes a pack at ${TARGET_C} °C ` +
     `holds when it is not heating and is reduced when it is, and one at ${TARGET_C - 1} °C is given current back; the ` +
-    `controller does not stand down on the echo of its own command through the real write runner, and does on a ` +
-    `setpoint that is not ours; on the translated 2026-09-09 shapes it neither over-throttles nor refuses to ` +
+    `controller ignores its own echo through the real write runner and treats a different setpoint as a ceiling; on the translated 2026-09-09 shapes it neither over-throttles nor refuses to ` +
     `climb from 45 A; the session-ahead veto turns a step down into a hold and does nothing else across ` +
     `${propertyCases} generated inputs — never at or above ${TARGET_C} °C, never a raise, never a step — suppresses ` +
     `the over-throttle on translated 2026-09-13 rings, reads the SOC rate as a lower bound and declines above ` +

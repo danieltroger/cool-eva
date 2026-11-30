@@ -351,6 +351,11 @@ const CHECKS: SelfCheck[] = [
       'controller tick never leaves the previous session\'s "Commanding x A" on screen',
   },
   {
+    script: "scripts/check-charge-minimum.ts",
+    covers:
+      "modified-bike minimum over recorded charges, gated inputs, fuse seed and floor, no rise in fault, 1 A floor, manual-write cadence, immediate dial decisions and per-charge off",
+  },
+  {
     script: "scripts/check-charge-auto.ts",
     covers:
       "the automatic DC charge-current controller: that all nine fail-safe branches hold and NONE of them " +

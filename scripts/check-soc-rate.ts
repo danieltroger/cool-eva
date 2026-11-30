@@ -368,7 +368,7 @@ function isInWindow(sample: SocSample, nowMs: number): boolean {
  * readings. Same argument `warningsWhile` makes for the logger.
  */
 async function withController(body: () => Promise<void>): Promise<void> {
-  const controller = startChargeAutomatic(inertSink, { enabled: true });
+  const controller = startChargeAutomatic(inertSink, { enabled: true, customBmsConfigurationFlashed: true });
   try {
     await body();
   } finally {

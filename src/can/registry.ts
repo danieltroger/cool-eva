@@ -365,6 +365,8 @@ export const SIGNALS: SignalDef[] = [
   { key: "charge_auto_mode", unit: "", group: "charge", source: "sensor", onDemand: true, bounds: [0, 1] },
   { key: "charge_auto_reason", unit: "", group: "charge", source: "sensor", onDemand: true, bounds: [0, 14] },
   { key: "charge_auto_target_a", unit: "A", group: "charge", source: "sensor", onDemand: true, bounds: [0, 127] },
+  { key: "charge_request_limit", unit: "", group: "charge", source: "sensor", onDemand: true, bounds: [0, 5] },
+  { key: "charge_fuse_allowance_a", unit: "A", group: "charge", source: "sensor", onDemand: true, bounds: [75, 400] },
   { key: "charge_manager_error_src", unit: "", group: "charge", source: "stream", bounds: [0, 255] }, // 0x610 b1 ✅
   { key: "charge_manager_error_code", unit: "", group: "charge", source: "stream", bounds: [-32_768, 32_767] }, // 0x610 b2-3 ✅
   { key: "fast_dc_target_v", unit: "V", group: "charge", source: "stream", bounds: [0, 450] }, // 0x615 b0-1 ✅
