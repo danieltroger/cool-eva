@@ -10,7 +10,7 @@ For stationary charging, the assumed local air is the higher of the true hottest
 
 The temperature factor is `Kt = 1 − 0.005 × (T − 20)`, capped at 1 below 20 °C, with the raw allowance zero above 100 °C.
 
-The raw model proposes current for another 300 seconds, checking both the interval endpoint and interior heat peaks. A warming air estimate can move its target below retained heat: the recovery branch withdraws the peak without a one-tick cut. A separate melting guard remains in the raw calculation. The owner's floor takes precedence over all of these reductions; missing or unusable temperature or retained heat gives a public allowance of 75 A.
+The raw model proposes current for another 300 seconds, checking both the interval endpoint and interior heat peaks. A warming air estimate can move its target below retained heat: the recovery branch withdraws the peak without a one-tick cut. A separate melting guard remains in the raw calculation. The owner's floor takes precedence over all of these reductions; the public allowance is 75 A when both temperature readings are missing, either reading is unusable, or retained heat is unusable, while one missing temperature reading leaves the model using the other usable reading.
 
 | Assumed fuse air | Fresh five-minute allowance | Continuous model before the floor |
 | ---------------- | --------------------------: | --------------------------------: |

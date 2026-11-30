@@ -98,7 +98,7 @@ function fuseTemperatureFactor(temperature: FuseTemperature): number {
 
 export function nominalColdMeltingAmperes(seconds: number): number {
   if (!Number.isFinite(seconds) || seconds < 30 || seconds > 10000) {
-    return MINIMUM_ALLOWANCE_AMPERES;
+    throw new RangeError("Cold curve fit is supported from 30 to 10000 seconds");
   }
   return RATED_AMPERES / coldHeatGain(seconds) ** (1 / POWER_EXPONENT);
 }

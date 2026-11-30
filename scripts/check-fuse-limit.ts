@@ -96,7 +96,6 @@ for (const value of [NaN, Infinity, -Infinity, -1]) {
     unusableAllowances.push(fuseLimitAmperes({ history: resumed, temperature: temperatures[0] }));
   }
 }
-unusableAllowances.push(...[NaN, Infinity, -Infinity, -1, 10001].map(nominalColdMeltingAmperes));
 assert.deepEqual(
   unusableAllowances,
   unusableAllowances.map(() => 75),
