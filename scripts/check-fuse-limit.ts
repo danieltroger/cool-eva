@@ -5,6 +5,7 @@ import {
   fuseContinuousAmperes,
   fuseLimitAmperes,
   nominalColdMeltingAmperes,
+  seededFuseHistory,
   type FuseTemperature,
 } from "../src/charge/limits/fuse.ts";
 
@@ -56,11 +57,7 @@ assert.ok(
   curvePoints.every(([seconds, amperes]) => Math.abs(nominalColdMeltingAmperes(seconds) / amperes - 1) < 0.01),
   "Modelled cold melting current must stay within 1% of the published points."
 );
-const temperatures: FuseTemperature[] = [20, 45].map(celsius => ({
-  hottestPackCelsius: celsius,
-  outsideCelsius: celsius + 5.7,
-  outsideSource: "bike-stopped",
-}));
+const temperatures = [20, 45].map(temperatureAt);
 assert.deepEqual(
   temperatures.map(temperature => Math.round(fuseContinuousAmperes(temperature))),
   [85, 74],
@@ -71,8 +68,8 @@ assert.deepEqual(
   [107, 94],
   "A fresh fuse retains its calibrated five-minute peaks."
 );
-const missing: FuseTemperature = { hottestPackCelsius: null, outsideCelsius: null, outsideSource: "bike-stopped" };
-const hot: FuseTemperature = { hottestPackCelsius: 100, outsideCelsius: 25.7, outsideSource: "bike-stopped" };
+const missing: FuseTemperature = { hottestPackCelsius: null, outsideCelsius: null };
+const hot: FuseTemperature = { hottestPackCelsius: 100, outsideCelsius: 25.7 };
 const spent = appendFuseSample(emptyFuseHistory(), { amperes: 150, seconds: 3600 });
 assert.deepEqual(
   [
@@ -83,4 +80,52 @@ assert.deepEqual(
   [75, 75, 75],
   "The owner's 75 A floor includes missing temperature, derating and retained heat."
 );
-console.log("✓ 100FE curve fit, continuous/fresh allowances and the 75 A floor");
+const unusableValues = [NaN, Infinity, -Infinity, -51, 151, 200, Number.MAX_VALUE];
+const unusableAllowances = unusableValues.flatMap(value => [
+  fuseLimitAmperes({ history: emptyFuseHistory(), temperature: { ...temperatures[0], hottestPackCelsius: value } }),
+  fuseLimitAmperes({ history: emptyFuseHistory(), temperature: { ...temperatures[0], outsideCelsius: value } }),
+]);
+for (const value of [NaN, Infinity, -Infinity, -1]) {
+  unusableAllowances.push(fuseLimitAmperes({ history: { elementHeat: [value, 0, 0] }, temperature: temperatures[0] }));
+  for (const sample of [
+    { amperes: value, seconds: 10 },
+    { amperes: 85, seconds: value },
+  ]) {
+    const history = appendFuseSample(seededFuseHistory(temperatures[0]), sample);
+    const resumed = appendFuseSample(history, { amperes: 85, seconds: 10 });
+    unusableAllowances.push(fuseLimitAmperes({ history: resumed, temperature: temperatures[0] }));
+  }
+}
+unusableAllowances.push(...[NaN, Infinity, -Infinity, -1, 10001].map(nominalColdMeltingAmperes));
+assert.deepEqual(
+  unusableAllowances,
+  unusableAllowances.map(() => 75),
+  "Unusable numeric inputs keep the 75 A floor."
+);
+assert.deepEqual(
+  [missing, { ...missing, hottestPackCelsius: NaN }, temperatureAt(101)].map(
+    temperature =>
+      Math.round(fuseLimitAmperes({ history: seededFuseHistory(temperature), temperature: temperatures[0] }) * 10) / 10
+  ),
+  [85, 85, 85],
+  "Without a usable temperature, restarting retains the 20 °C continuous-load seed."
+);
+let pausedHistory = emptyFuseHistory();
+for (let seconds = 0; seconds < 1800; seconds += 10) {
+  pausedHistory = appendFuseSample(pausedHistory, { amperes: 85, seconds: 10 });
+}
+pausedHistory = appendFuseSample(pausedHistory, { amperes: 0, seconds: 60 });
+assert.deepEqual(
+  [
+    { history: pausedHistory, temperature: temperatureAt(25) },
+    { history: emptyFuseHistory(), temperature: temperatureAt(0) },
+    { history: seededFuseHistory(temperatures[0]), temperature: temperatureAt(30) },
+  ].map(input => Math.round(fuseLimitAmperes(input) * 10) / 10),
+  [91.3, 107.2, 77.6],
+  "Retained heat, pause cooling, recovery and capped cold-weather credit stay calibrated."
+);
+console.log("✓ 100FE curve fit, allowances, retained heat, restart seed and the 75 A floor");
+
+function temperatureAt(celsius: number): FuseTemperature {
+  return { hottestPackCelsius: celsius, outsideCelsius: celsius + 5.7 };
+}

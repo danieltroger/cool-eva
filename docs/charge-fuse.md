@@ -4,11 +4,13 @@ The pure module in `src/charge/limits/fuse.ts` models the Eaton Bussmann 100FE f
 
 ## Model and assumptions
 
-Three exponential thermal modes (about 13 s, 205 s and 1,972 s) retain ordered current history. Heating follows current to the power 2.3; the rated loss is 23 W at 100 A. Heat is relative to nominal cold melting, not a measured element temperature. `appendFuseSample` folds a held current and duration exactly; zero-current pauses cool the retained history instead of resetting it.
+Three exponential thermal modes (about 13 s, 205 s and 1,972 s) retain ordered current history. The rated loss is 23 W at 100 A; heating proportional to current to the power 2.3 and applying ambient derating to the transient heat budget are modelling assumptions. Heat is relative to nominal cold melting, not a measured element temperature. `appendFuseSample` folds a held current and duration exactly; zero-current pauses cool the retained history instead of resetting it.
 
 For stationary charging, the assumed local air is the higher of the true hottest pack reading and the bike's outside reading minus its 5.7 °C stopped offset. Local fuse air and terminal temperatures are unmeasured. The enclosed aluminium mounting and its conductors do not establish terminal cooling. The 15% reserve is an empirical operating choice, not an installation rating or a fatigue-life prediction.
 
-The raw model proposes current for another 300 seconds, checking both the interval endpoint and interior heat peaks. A warming air estimate can move its target below retained heat: the recovery branch withdraws the peak without a one-tick cut. A separate melting guard remains in the raw calculation. The owner's floor takes precedence over all of these reductions; when neither temperature is available the raw result is zero and the public allowance is 75 A.
+The temperature factor is `Kt = 1 − 0.005 × (T − 20)`, capped at 1 below 20 °C, with the raw allowance zero above 100 °C.
+
+The raw model proposes current for another 300 seconds, checking both the interval endpoint and interior heat peaks. A warming air estimate can move its target below retained heat: the recovery branch withdraws the peak without a one-tick cut. A separate melting guard remains in the raw calculation. The owner's floor takes precedence over all of these reductions; missing or unusable temperature or retained heat gives a public allowance of 75 A.
 
 | Assumed fuse air | Fresh five-minute allowance | Continuous model before the floor |
 | ---------------- | --------------------------: | --------------------------------: |
@@ -17,7 +19,7 @@ The raw model proposes current for another 300 seconds, checking both the interv
 
 In this model, sustained 75 A corresponds to relative heat about 0.34, below the melting guard of about 0.48 at 58 °C. This distinguishes the operating reserve from melting; it does not establish repeated-cycle life. No fatigue factor is added to the allowance.
 
-`seededFuseHistory(temperature)` starts each mode at the continuous-load equilibrium for that temperature, before the floor. This prevents a service restart from treating an already loaded fuse as electrically cold and handing out fresh peaks. History stays in memory; it is not persisted. Above about 43 °C the continuous model is below the floor anyway.
+`seededFuseHistory(temperature)` starts each mode at the continuous-load equilibrium for that temperature, before the floor; if no usable temperature is available or the continuous allowance is zero, it uses the 20 °C equilibrium. This prevents a service restart from treating an already loaded fuse as electrically cold and handing out fresh peaks. History stays in memory; it is not persisted. Above about 43 °C the continuous model is below the floor anyway.
 
 ## Validation and sources
 
@@ -27,7 +29,7 @@ The [100FE data sheet, Technical Data 720024](https://www.eaton.com/content/dam/
 
 ## Exposure without the control and rollback
 
-With the control stopped or switched off for a charge, no fuse allowance is commanded. The bike can retain its last current selection; losing the control must not be assumed to restore 80 A. If 100 A is selected and offered by the station, the following modelled exposure applies. These calculations use the hottest pack reading as fuse air and 100 A until the pack reaches the 58 °C release to 14 A, with the fan on.
+With the control stopped or switched off for a charge, no fuse allowance is commanded. The bike can retain its last current selection; losing the control must not be assumed to restore 80 A. The table assumes the fan is running and 100 A is selected and offered by the station, using the hottest pack reading as fuse air until the pack reaches the 58 °C release to 14 A. The Pi drives the fan: if the control stops, the fan may stop too, so the pack and assumed fuse air can heat faster and these timings do not apply to that case.
 
 | Start pack / true air | Model melting edge before release | Pack reaches 58 °C |
 | --------------------- | --------------------------------- | -----------------: |

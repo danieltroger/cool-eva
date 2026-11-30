@@ -4,14 +4,16 @@ export function fuseLimitAmperes(input: FuseLimitInput): number {
 }
 
 function modeledFuseLimitAmperes(input: FuseLimitInput): number {
-  validateHistory(input.history);
-  const continuousAmperes = fuseContinuousAmperes(input.temperature, input.marginFraction);
+  if (!isUsableHistory(input.history)) {
+    return 0;
+  }
+  const continuousAmperes = fuseContinuousAmperes(input.temperature);
   if (continuousAmperes === 0) {
     return 0;
   }
   const heatBudget = TOTAL_THERMAL_GAIN * (continuousAmperes / RATED_AMPERES) ** POWER_EXPONENT;
   const presentHeat = totalHeat(input.history);
-  const temperatureFactor = fuseContinuousAmperes(input.temperature, 0) / RATED_AMPERES;
+  const temperatureFactor = fuseTemperatureFactor(input.temperature);
   const meltingGuard = (0.9 * temperatureFactor) ** POWER_EXPONENT;
   if (presentHeat >= meltingGuard) {
     return 0;
@@ -45,17 +47,19 @@ export function emptyFuseHistory(): FuseHistory {
 }
 
 // A restart retains a continuous-load equilibrium rather than granting fresh peaks.
-export function seededFuseHistory(temperature: FuseTemperature, marginFraction = DEFAULT_MARGIN_FRACTION): FuseHistory {
-  const powerFraction = (fuseContinuousAmperes(temperature, marginFraction) / RATED_AMPERES) ** POWER_EXPONENT;
+export function seededFuseHistory(temperature: FuseTemperature): FuseHistory {
+  const continuousAmperes = fuseContinuousAmperes(temperature) || RATED_AMPERES * (1 - MARGIN_FRACTION);
+  const powerFraction = (continuousAmperes / RATED_AMPERES) ** POWER_EXPONENT;
   return {
     elementHeat: THERMAL_GAINS.map(gain => gain * powerFraction) as [number, number, number],
   };
 }
 
 export function appendFuseSample(history: FuseHistory, sample: FuseSample): FuseHistory {
-  validateHistory(history);
-  validateNonnegative(sample.amperes, "sample.amperes");
-  validateNonnegative(sample.seconds, "sample.seconds");
+  if (!isUsableHistory(history) || ![sample.amperes, sample.seconds].every(isNonnegativeFinite)) {
+    // Unknown heating keeps subsequent allowances at the floor, even after valid samples resume.
+    return { elementHeat: [NaN, NaN, NaN] };
+  }
   const powerFraction = (sample.amperes / RATED_AMPERES) ** POWER_EXPONENT;
   const elementHeat = history.elementHeat.map((heat, index) => {
     const absorbed = -Math.expm1(-sample.seconds / TIME_CONSTANTS_SECONDS[index]);
@@ -66,53 +70,40 @@ export function appendFuseSample(history: FuseHistory, sample: FuseSample): Fuse
   };
 }
 
-export function replayFuseHistory(samples: readonly FuseSample[]): FuseHistory {
-  return samples.reduce(appendFuseSample, emptyFuseHistory());
-}
-
-export function estimateFuseAmbientCelsius(temperature: FuseTemperature): number | null {
+function estimateFuseAmbientCelsius(temperature: FuseTemperature): number | null {
+  if (![temperature.hottestPackCelsius, temperature.outsideCelsius].every(isUsableTemperature)) {
+    return null;
+  }
   const readings: number[] = [];
   if (temperature.hottestPackCelsius !== null) {
-    validateTemperature(temperature.hottestPackCelsius);
     readings.push(temperature.hottestPackCelsius);
   }
   if (temperature.outsideCelsius !== null) {
-    validateTemperature(temperature.outsideCelsius);
-    const correction =
-      temperature.outsideSource === "bike-stopped" ? 5.7 : temperature.outsideSource === "bike-riding" ? 4 : 0;
-    readings.push(temperature.outsideCelsius - correction);
+    readings.push(temperature.outsideCelsius - 5.7);
   }
   return readings.length === 0 ? null : Math.max(...readings);
 }
 
-export function fuseContinuousAmperes(temperature: FuseTemperature, marginFraction = DEFAULT_MARGIN_FRACTION): number {
-  if (!Number.isFinite(marginFraction) || marginFraction < 0 || marginFraction > 1) {
-    throw new RangeError("marginFraction must be between 0 and 1");
-  }
+export function fuseContinuousAmperes(temperature: FuseTemperature): number {
+  return RATED_AMPERES * (1 - MARGIN_FRACTION) * fuseTemperatureFactor(temperature);
+}
+
+function fuseTemperatureFactor(temperature: FuseTemperature): number {
   const ambientCelsius = estimateFuseAmbientCelsius(temperature);
   if (ambientCelsius === null || ambientCelsius > 100) {
     return 0;
   }
-  const temperatureFactor = Math.min(1, 1 - 0.005 * (ambientCelsius - 20));
-  return RATED_AMPERES * (1 - marginFraction) * temperatureFactor;
+  return Math.min(1, 1 - 0.005 * (ambientCelsius - 20));
 }
 
 export function nominalColdMeltingAmperes(seconds: number): number {
   if (!Number.isFinite(seconds) || seconds < 30 || seconds > 10000) {
-    throw new RangeError("Cold curve fit is supported from 30 to 10000 seconds");
+    return MINIMUM_ALLOWANCE_AMPERES;
   }
   return RATED_AMPERES / coldHeatGain(seconds) ** (1 / POWER_EXPONENT);
 }
 
-export function fuseWattsLoss(amperes: number): number {
-  validateNonnegative(amperes, "amperes");
-  return RATED_WATTS * (amperes / RATED_AMPERES) ** POWER_EXPONENT;
-}
-
-export function peakElementHeat(history: FuseHistory, amperes: number, seconds: number): number {
-  validateHistory(history);
-  validateNonnegative(amperes, "amperes");
-  validateNonnegative(seconds, "seconds");
+function peakElementHeat(history: FuseHistory, amperes: number, seconds: number): number {
   const powerFraction = (amperes / RATED_AMPERES) ** POWER_EXPONENT;
   const derivatives = THERMAL_GAINS.map(
     (gain, index) => (gain * powerFraction - history.elementHeat[index]) / TIME_CONSTANTS_SECONDS[index]
@@ -182,32 +173,22 @@ function totalHeat(history: FuseHistory): number {
   return history.elementHeat[0] + history.elementHeat[1] + history.elementHeat[2];
 }
 
-function validateHistory(history: FuseHistory): void {
-  if (history.elementHeat.length !== 3) {
-    throw new RangeError("history.elementHeat needs exactly three thermal modes");
-  }
-  for (const heat of history.elementHeat) {
-    validateNonnegative(heat, "history.elementHeat");
-  }
+function isUsableHistory(history: FuseHistory): boolean {
+  return history.elementHeat.length === 3 && history.elementHeat.every(isNonnegativeFinite);
 }
 
-function validateNonnegative(value: number, label: string): void {
-  if (!Number.isFinite(value) || value < 0) {
-    throw new RangeError(`${label} must be finite and nonnegative`);
-  }
+function isNonnegativeFinite(value: number): boolean {
+  return Number.isFinite(value) && value >= 0;
 }
 
-function validateTemperature(value: number): void {
-  if (!Number.isFinite(value) || value < -50 || value > 150) {
-    throw new RangeError("Temperature must be finite and within -50…150 °C");
-  }
+function isUsableTemperature(value: number | null): boolean {
+  return value === null || (Number.isFinite(value) && value >= -50);
 }
 
 const MINIMUM_ALLOWANCE_AMPERES = 75;
-export const DEFAULT_MARGIN_FRACTION = 0.15;
-export const PEAK_HORIZON_SECONDS = 300;
+const MARGIN_FRACTION = 0.15;
+const PEAK_HORIZON_SECONDS = 300;
 const RATED_AMPERES = 100;
-const RATED_WATTS = 23;
 const POWER_EXPONENT = 2.3;
 const TIME_CONSTANTS_SECONDS = [12.982276654336903, 204.6826882694955, 1972.4782200440243] as const;
 const THERMAL_GAINS = [0.1775600987403086, 0.22540545852236898, 0.2579208195641799] as const;
@@ -220,10 +201,8 @@ export type FuseSample = { amperes: number; seconds: number };
 export type FuseTemperature = {
   hottestPackCelsius: number | null;
   outsideCelsius: number | null;
-  outsideSource: "true" | "bike-stopped" | "bike-riding";
 };
 export type FuseLimitInput = {
   history: FuseHistory;
   temperature: FuseTemperature;
-  marginFraction?: number;
 };
