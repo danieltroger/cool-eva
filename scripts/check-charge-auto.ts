@@ -67,8 +67,10 @@ import { SIGNALS } from "../src/can/registry.ts";
 import { AUTO_TICK_MS, startChargeAutomatic } from "../src/charge/auto.ts";
 import { createVcuWriteRunner } from "../src/vcu/write-runner.ts";
 import { mock } from "node:test";
+import assert from "node:assert/strict";
 import { ARCHIVE_SESSIONS } from "./charge-archive-sessions.ts";
-import { parseSamples, replayOpenLoop } from "./charge-auto-archive.ts";
+import { replayOpenLoop } from "./charge-auto-archive.ts";
+import { temperatureHold } from "../src/charge/limits/temperature-hold.ts";
 
 // The automatic DC charge-current controller, driven through the three real stops of 2026-09-07 and
 // a spread of weather it never saw. On a laptop, with no bike.
@@ -1582,9 +1584,22 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
 
 // ── §22 the real runner and the standalone rule command the same archive ──
 {
-  const savedNow = Object.getOwnPropertyDescriptor(performance, "now");
+  const holdInput = { ...HEALTHY };
+  holdInput.packTemperatureC = CLIFF_C;
+  assert.equal(temperatureHold({ ...holdInput, commandedAmps: 70 }, 60).amps, 45);
+  assert.equal(temperatureHold({ ...holdInput, commandedAmps: 60 }, 70).amps, 45);
+  holdInput.packTemperatureC = TARGET_C;
+  holdInput.commandedAmps = 70;
+  holdInput.samples = steady(TARGET_C, holdInput.nowMs);
+  const held = temperatureHold(holdInput, 60);
+  assert.deepEqual([held.decision.kind, held.amps], ["hold", 60]);
+  holdInput.packTemperatureC = null;
+  const fault = temperatureHold(holdInput, 60);
+  assert.deepEqual([fault.fault, fault.amps], ["batt_temp_hi", 60]);
   let replayNowMs = 0;
   let commands: { atMs: number; amps: number }[] = [];
+  let expectedCommandCount = 0;
+  let refuseNextCommand = false;
   const archiveSignals = SIGNALS.map(definition =>
     definition.key === "batt_temp_hi" || definition.key === "soc" ? { ...definition, deadband: -1 } : definition
   );
@@ -1596,7 +1611,9 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
     const automatic = startChargeAutomatic({
       commandChargeCurrent: async amps => {
         commands.push({ atMs: replayNowMs, amps });
-        return { succeeded: true, message: "" };
+        const succeeded = !refuseNextCommand;
+        refuseNextCommand = false;
+        return { succeeded, message: succeeded ? "" : "synthetic refusal" };
       },
     });
     try {
@@ -1605,7 +1622,6 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
         commands = [];
         defineSignals(SIGNALS);
         record("charge_manager_state", 0);
-        record("batt_temp_hi", 999);
         record("soc", 0);
         record("fast_dc_target_a", 0);
         await Promise.resolve();
@@ -1618,7 +1634,12 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
           ["fast_dc_target_a", session.requested],
         ];
         const events = series
-          .flatMap(([key, packed]) => parseSamples(packed).map(sample => ({ key, ...sample })))
+          .flatMap(([key, packed]) =>
+            (packed ? packed.split(" ") : []).map(entry => {
+              const [atMs, value] = entry.split(":").map(Number);
+              return { key, atMs, value };
+            })
+          )
           .sort((left, right) => left.atMs - right.atMs);
         let nextEvent = 0;
         for (let tickAtMs = AUTO_TICK_MS; tickAtMs <= session.spanMs; tickAtMs += AUTO_TICK_MS) {
@@ -1627,7 +1648,7 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
           while (nextEvent < events.length && events[nextEvent].atMs <= tickAtMs) {
             const event = events[nextEvent++];
             replayNowMs = sessionStartedAtMs + event.atMs;
-            record(event.key, event.celsius);
+            record(event.key, event.value);
             await Promise.resolve();
           }
           replayNowMs = sessionStartedAtMs + tickAtMs;
@@ -1652,23 +1673,36 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
           atMs: sessionStartedAtMs + atMs,
           amps,
         }));
+        expectedCommandCount += expected.length;
         if (JSON.stringify(commands) !== JSON.stringify(expected)) {
           failures.push(
             `§22 ${session.name}: runner ${JSON.stringify(commands)} differs from rule ${JSON.stringify(expected)}`
           );
         }
       }
+      assert.ok(expectedCommandCount > 0, "expected archive commands must not be empty");
+      commands = [];
+      refuseNextCommand = true;
+      record("charge_manager_state", 0);
+      await Promise.resolve();
+      for (let tick = 0; tick < 3; tick += 1) {
+        replayNowMs += AUTO_TICK_MS;
+        record("batt_temp_hi", CLIFF_C);
+        record("fast_dc_limit_max_a", 75);
+        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
+        await Promise.resolve();
+        mock.timers.tick(AUTO_TICK_MS);
+        await Promise.resolve();
+      }
+      const attemptedAmps = commands.map(command => command.amps);
+      assert.deepEqual(attemptedAmps, [60, 60, 45]);
     } finally {
       automatic.stop();
     }
   } finally {
     mock.timers.reset();
     defineSignals(SIGNALS);
-    if (savedNow) {
-      Object.defineProperty(performance, "now", savedNow);
-    } else {
-      Reflect.deleteProperty(performance, "now");
-    }
+    Reflect.deleteProperty(performance, "now");
   }
 }
 
