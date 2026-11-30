@@ -33,6 +33,7 @@ async function checkChargeMinimum(): Promise<void> {
   console.error = (...messages: unknown[]) => errors.push(messages.join(" "));
   try {
     await checkInputsAndModes();
+    await checkFuseCurrentGap();
     expectedRaises = 0;
     let replayCommands = 0;
     const scenarios = (await loadDcChargeFixtures()).flatMap(session => [
@@ -400,6 +401,36 @@ async function checkInputsAndModes(): Promise<void> {
     "a rider dial makes the setting known and decides immediately despite a fault"
   );
   endCase(harness);
+}
+
+async function checkFuseCurrentGap(): Promise<void> {
+  const allowances: number[][] = [];
+  for (const missingCurrent of [false, true]) {
+    const readings = { ...BASE, batt_temp_hi: 30, batt_temp_lo: 30, dc_charge_limit_selected_a: null };
+    const harness = await beginCase({ ...readings, charge_manager_state: 0, pack_a: 0 });
+    await advance(harness, nowMs + 2 * 60 * 60_000);
+    await feed(readings);
+    nowMs += 70_000;
+    await feed({ ...readings, pack_a: missingCurrent ? null : 100 });
+    await verifyTick(harness, 70_000, true);
+    const observed = [latestValue("charge_fuse_allowance_a")!];
+    await feed({ pack_a: 100 });
+    for (let tickNumber = 0; tickNumber < 5; tickNumber++) {
+      await tick(harness);
+      observed.push(latestValue("charge_fuse_allowance_a")!);
+    }
+    await feed({ charge_manager_state: 0, pack_a: 0 });
+    await advance(harness, nowMs + 2 * 60 * 60_000);
+    await feed(readings);
+    await tick(harness);
+    observed.push(latestValue("charge_fuse_allowance_a")!);
+    allowances.push(observed);
+    endCase(harness);
+  }
+  assert.ok(
+    allowances[1].every((allowance, index) => Math.abs(allowance - allowances[0][index]) < 1),
+    `70 s current gap follows the clean charge and leaves the charge two hours later unaffected: ${JSON.stringify(allowances)}`
+  );
 }
 
 async function beginCase(readings: Readings = {}, options = {}): Promise<Harness> {

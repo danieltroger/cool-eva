@@ -14,7 +14,7 @@ export function startFuseWatch(commandInForce: number | null = null): FuseWatch 
   return {
     history: seededFuseHistory(fuseTemperature()),
     atMs: monotonicNow(),
-    amperes: Math.max(0, chargeReading("pack_a").value ?? commandInForce ?? NaN),
+    amperes: Math.max(0, chargeReading("pack_a").value ?? commandInForce ?? latestValue("fast_dc_limit_max_a") ?? 127),
     inDc: chargeReading("charge_manager_state").value === CHARGE_MANAGER_STATE_DC,
   };
 }
@@ -41,11 +41,15 @@ export function updateFuseWatch(
   const chargedUntilMs = Math.max(watch.atMs, Math.min(nowMs, dcUntilMs));
   const sampleUntilMs = Math.max(watch.atMs, Math.min(chargedUntilMs, measuredUntilMs));
   appendInterval(watch, watch.inDc ? watch.amperes : 0, sampleUntilMs - watch.atMs);
-  appendInterval(watch, watch.inDc ? (commandInForce ?? NaN) : 0, chargedUntilMs - sampleUntilMs);
+  appendInterval(
+    watch,
+    watch.inDc ? (commandInForce ?? latestValue("fast_dc_limit_max_a") ?? 127) : 0,
+    chargedUntilMs - sampleUntilMs
+  );
   appendInterval(watch, 0, nowMs - chargedUntilMs);
   watch.inDc = inDc;
   watch.atMs = nowMs;
-  watch.amperes = inDc ? Math.max(0, current.value ?? commandInForce ?? NaN) : 0;
+  watch.amperes = inDc ? Math.max(0, current.value ?? commandInForce ?? latestValue("fast_dc_limit_max_a") ?? 127) : 0;
   const hottest = chargeReading("batt_temp_hi");
   const outside = chargeReading("ambient_temp");
   const fallback =
