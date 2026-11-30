@@ -7,6 +7,16 @@ import {
 } from "./pack-model.ts";
 
 export function heatLimitAmperes(input: HeatLimitInput): number {
+  if (
+    ![
+      input.hottestCelsius,
+      input.stateOfChargePercent,
+      input.targetStateOfChargePercent,
+      input.coolantInletCelsius,
+    ].every(Number.isFinite)
+  ) {
+    return 0;
+  }
   if (input.hottestCelsius >= TEMPERATURE_LIMIT_CELSIUS) {
     return Math.min(
       SEARCH_BOUND_AMPERES,
@@ -113,4 +123,5 @@ type HeatProjection = {
 };
 const SEARCH_BOUND_AMPERES = 400;
 const TEMPERATURE_LIMIT_CELSIUS = 58;
-const PROJECTION_LIMIT_CELSIUS = TEMPERATURE_LIMIT_CELSIUS - 0.01;
+const PROJECTION_MARGIN_CELSIUS = 0.01;
+const PROJECTION_LIMIT_CELSIUS = TEMPERATURE_LIMIT_CELSIUS - PROJECTION_MARGIN_CELSIUS;

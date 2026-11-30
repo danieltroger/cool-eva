@@ -11,6 +11,7 @@ import {
 } from "../src/charge/limits/pack-model.ts";
 
 async function checkChargeLimits(): Promise<void> {
+  checkFiniteInputs();
   await checkThermalReplay();
   for (const [temperature, charge, expected] of [
     [17, 20, 71.68],
@@ -18,6 +19,7 @@ async function checkChargeLimits(): Promise<void> {
     [47, 20, 133.12],
     [0, 60, 35.03667937251125],
     [-15, 95, 10.028082788198379],
+    [-16, 50, 0],
     [40, 85, 51.2],
   ]) {
     near(platingLimitAmperes(temperature, charge), expected, `plating ${temperature} °C / ${charge}%`);
@@ -61,7 +63,38 @@ async function checkChargeLimits(): Promise<void> {
   assert.equal(tooHot(65), 0);
   checkMonotonicity();
   checkMinimum();
-  console.log("PASS battery limits: 20 reference values, monotonicity and named minimum");
+  console.log("PASS battery limits: 21 reference values, finite-input fallbacks, monotonicity and named minimum");
+}
+
+function checkFiniteInputs(): void {
+  const input = {
+    hottestCelsius: 45,
+    stateOfChargePercent: 40,
+    targetStateOfChargePercent: 80,
+    coolantInletCelsius: 35,
+    fanOn: true,
+  };
+  for (const invalid of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    for (const key of [
+      "stateOfChargePercent",
+      "targetStateOfChargePercent",
+      "hottestCelsius",
+      "coolantInletCelsius",
+    ] as const) {
+      assert.equal(heatLimitAmperes({ ...input, [key]: invalid }), 0, `non-finite heat input ${key}`);
+    }
+    assert.equal(platingLimitAmperes(invalid, 40), 0, "non-finite plating temperature");
+    assert.equal(platingLimitAmperes(30, invalid), 0, "non-finite plating SOC");
+    assert.equal(tooHot(invalid), 0, "non-finite stop temperature");
+    for (const position of [0, 1, 2]) {
+      const limits: LimitValue[] = [
+        { id: "fuse", amps: 75 },
+        { id: "riderCeiling", amps: 100 },
+      ];
+      limits.splice(position, 0, { id: "heat", amps: invalid });
+      assert.deepEqual(composeLimits(limits), { amps: 0, bindingId: "heat" }, `non-finite allowance at ${position}`);
+    }
+  }
 }
 
 async function checkThermalReplay(): Promise<void> {
@@ -118,19 +151,25 @@ function checkMonotonicity(): void {
     }
   }
   for (const fanOn of [true, false]) {
-    for (const charge of [10, 40, 70]) {
+    for (const charge of [10, 40, 50, 55, 60, 65, 70]) {
       let previous = 400;
       for (let temperature = 20; temperature <= 62; temperature += 1) {
-        const allowed = heatLimitAmperes({
+        const input = {
           hottestCelsius: temperature,
           stateOfChargePercent: charge,
           targetStateOfChargePercent: 80,
           coolantInletCelsius: temperature - 6,
           fanOn,
-        });
+        };
+        const allowed = heatLimitAmperes(input);
+        const moreRemaining = heatLimitAmperes({ ...input, stateOfChargePercent: charge - 2 });
+        assert.ok(
+          moreRemaining <= allowed + 1e-6,
+          `more remaining charge permits more heat current at ${temperature} °C / ${charge}%`
+        );
         assert.ok(
           allowed >= 0 && allowed <= previous + 1e-6,
-          `hotter permits more heat current at ${temperature} °C / ${charge}%`
+          `hotter permits more heat current with inlet tracking pack minus 6 °C at ${temperature} °C / ${charge}%`
         );
         previous = allowed;
       }

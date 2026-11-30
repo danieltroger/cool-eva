@@ -10,7 +10,7 @@ export function temperatureDerivativeCelsiusPerMinute(
 }
 
 export function resistanceRatio(packCelsius: number): number {
-  return resistanceWithSlope(packCelsius).milliohms / resistanceWithSlope(47).milliohms;
+  return resistanceWithSlope(packCelsius).milliohms / resistanceWithSlope(HEATING_REFERENCE_CELSIUS).milliohms;
 }
 
 export function coolantInletFromHeatSink(packCelsius: number, sinkCelsius: number, fanOn: boolean): number {
@@ -35,7 +35,7 @@ export function coolantInletAtMinutes(
   const initialEquilibrium = coolantInletFromHeatSink(start.hottestCelsius, start.ambientCelsius, start.fanOn);
   return (
     coolantInletFromHeatSink(packCelsius, start.ambientCelsius, fanOn) +
-    (start.coolantInletCelsius - initialEquilibrium) * Math.exp(-minutes / 12)
+    (start.coolantInletCelsius - initialEquilibrium) * Math.exp(-minutes / COOLANT_RELAXATION_MINUTES)
   );
 }
 
@@ -54,7 +54,8 @@ export function recoveryCurrentAmperes(
 ): number {
   const cooling = PACK_COOLING_PER_MINUTE * (hottestCelsius - coolantInletCelsius);
   return Math.sqrt(
-    Math.max(0, cooling - (hottestCelsius - limitCelsius) / 2) / (HEATING_PER_MINUTE * resistanceRatio(hottestCelsius))
+    Math.max(0, cooling - (hottestCelsius - limitCelsius) / RECOVERY_MINUTES) /
+      (HEATING_PER_MINUTE * resistanceRatio(hottestCelsius))
   );
 }
 
@@ -97,9 +98,19 @@ export function interpolateTable(axis: readonly number[], values: readonly numbe
 }
 
 function resistanceWithSlope(temperatureCelsius: number): { milliohms: number; slopePerCelsius: number } {
-  if (temperatureCelsius <= 22 || temperatureCelsius >= 52.5) {
-    const activated = 11 * Math.exp(6430 * (1 / (temperatureCelsius + 273.15) - 1 / 325.65));
-    return { milliohms: 50 + activated, slopePerCelsius: (-activated * 6430) / (temperatureCelsius + 273.15) ** 2 };
+  if (
+    temperatureCelsius <= RESISTANCE_POINTS[0][0] ||
+    temperatureCelsius >= RESISTANCE_POINTS[RESISTANCE_POINTS.length - 1][0]
+  ) {
+    const activated =
+      RESISTANCE_ACTIVATED_MILLIOHMS *
+      Math.exp(
+        RESISTANCE_ACTIVATION_KELVIN * (1 / (temperatureCelsius + KELVIN_OFFSET) - 1 / RESISTANCE_REFERENCE_KELVIN)
+      );
+    return {
+      milliohms: RESISTANCE_FIXED_MILLIOHMS + activated,
+      slopePerCelsius: (-activated * RESISTANCE_ACTIVATION_KELVIN) / (temperatureCelsius + KELVIN_OFFSET) ** 2,
+    };
   }
   let index = 0;
   while (temperatureCelsius > RESISTANCE_POINTS[index + 1][0]) {
@@ -112,7 +123,7 @@ function resistanceWithSlope(temperatureCelsius: number): { milliohms: number; s
 }
 
 function radiatorConductance(fanOn: boolean): number {
-  return fanOn ? 26.2 : 6;
+  return fanOn ? RADIATOR_FAN_ON_WATTS_PER_KELVIN : RADIATOR_FAN_OFF_WATTS_PER_KELVIN;
 }
 
 export type ThermalStart = {
@@ -122,10 +133,24 @@ export type ThermalStart = {
   fanOn: boolean;
 };
 export const PACK_CAPACITY_AMPERE_HOURS = 64;
-export const COLDEST_RISE_RATIO = 0.39 / 0.55;
+const OBSERVED_COLDEST_RISE_CELSIUS_PER_MINUTE = 0.39;
+const OBSERVED_HOTTEST_RISE_CELSIUS_PER_MINUTE = 0.55;
+export const COLDEST_RISE_RATIO = OBSERVED_COLDEST_RISE_CELSIUS_PER_MINUTE / OBSERVED_HOTTEST_RISE_CELSIUS_PER_MINUTE;
 const PACK_CONDUCTANCE = 15.1;
-const PACK_COOLING_PER_MINUTE = (PACK_CONDUCTANCE * 60) / 82000;
+const PACK_HEAT_CAPACITY_JOULES_PER_KELVIN = 82000;
+const SECONDS_PER_MINUTE = 60;
+const PACK_COOLING_PER_MINUTE = (PACK_CONDUCTANCE * SECONDS_PER_MINUTE) / PACK_HEAT_CAPACITY_JOULES_PER_KELVIN;
 const HEATING_PER_MINUTE = 1.14e-4;
+const HEATING_REFERENCE_CELSIUS = 47;
+const RADIATOR_FAN_ON_WATTS_PER_KELVIN = 26.2;
+const RADIATOR_FAN_OFF_WATTS_PER_KELVIN = 6;
+const COOLANT_RELAXATION_MINUTES = 12;
+const RECOVERY_MINUTES = 2;
+const RESISTANCE_FIXED_MILLIOHMS = 50;
+const RESISTANCE_ACTIVATED_MILLIOHMS = 11;
+const RESISTANCE_ACTIVATION_KELVIN = 6430;
+const RESISTANCE_REFERENCE_KELVIN = 325.65;
+const KELVIN_OFFSET = 273.15;
 const RESISTANCE_POINTS = [
   [22, 135],
   [27.5, 115],
