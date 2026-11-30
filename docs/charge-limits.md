@@ -62,3 +62,28 @@ The model follows extremal tab-board thermistor readings, not measured cell-core
 With whole-degree readings, the two-minute recovery is usually a cut: at 59 °C the heat limit is 0 A unless inlet coolant is below about 13.7 °C (at 60 °C it would need below about −30.5 °C). Cooling must exceed `(T − 58)/2` °C/min before any heating current is allowed, so ordinary warm inlet readings cannot provide the requested recovery rate.
 
 With inlet held fixed, a hotter pack can receive **more** heat allowance because the inferred radiator sink becomes colder. Past the target, with fan on and inlet at 40 °C, pack readings 55/56/57/58 °C give 42.89/43.35/43.81/44.26 A. A whole-degree pack step while the inlet has not changed can therefore raise the allowance; the coupled-inlet monotonicity check is not a guarantee against that model behaviour.
+
+## Forecast
+
+`forecastCharge(input)` is a pure generator of `{ soc, amps, limitId }`, using 0.5-minute steps and a shortened final interval. It copies the supplied fuse history, folds its own current into that copy, and advances the hottest reading through the same pack/coolant model. Plating, heat, too hot, fuse, the bike and rider ceilings, and the bike's uncapped temperature allowance form its named minimum. Fan cooling stays on. Inputs are a validated snapshot; `outsideCelsius` is the stopped outside reading, corrected by 5.7 °C for the coolant model (the fuse applies its own correction).
+
+| Quantity | Model value | Source or derivation |
+| --- | --: | --- |
+| Coldest/hottest rise ratio | 0.39/0.55 | Observed °C/min rates at 65–75 A; applying their ratio at all currents and during cooling is judgement. |
+| Stopped outside offset | 5.7 °C | Observed stopped-sensor offset to true air; also applied by the fuse model. |
+
+The coldest reading follows that fraction of each hottest-reading change and cannot exceed it. The caller supplies the reported-temperature clamp observed on the live bike: its reported hottest when below the true hottest; null leaves temperatures unclamped. The same supplied clamp applies to both modelled extremes. The reference cold start assumes the 28 °C clamp is already known; a cold reading alone cannot reveal a future clamp.
+
+The line ends at the existing 88% taper knee or the bike's lower SOC limit (0 means off), or where a zero allowance prevents further charging. `forecastMinutesToTarget(samples, target, liveBindingId)` integrates charge/current along the samples, including a fractional interval. It returns null beyond the line or when the measured voltage taper is already binding (`nearlyFull`).
+
+The forecast omits the measured temperature hold, station limitation and voltage taper. It assumes the station delivers the requested current; a cold pack whose voltage taper binds below the knee can therefore take longer. It draws no prediction past the knee. The generator has no timers, I/O or scheduling: its consumer can advance about ten steps, yield to the event loop, then continue, once per control tick.
+
+`scripts/check-charge-forecast.ts` checks the mild, hot and cold reference starts and their unchanged minute tolerances, 0.5-minute versus 0.1-minute resolution within 0.25 minute, the knee and lower bike limit, and null target minutes beyond the line or with a binding voltage taper.
+
+The numerical references start at 10% SOC with a target of 80%, fan on, empty fuse history, both ceilings at 100 A and a known 28 °C reporting clamp. The starting inlet is at equilibrium with true outside air. These are model regression cases, not measured charge durations; the mild case includes the fuse throughout.
+
+| Start hottest/coldest/true outside, °C | 0.1-minute reference, min | 0.5-minute forecast, min | Minute tolerance |
+| -------------------------------------- | ------------------------: | -----------------------: | ---------------: |
+| Mild: 30/28/20                         |                    32.772 |                   32.734 |               ±1 |
+| Hot: 45/42/32                          |                    41.134 |                   41.186 |             ±0.2 |
+| Cold: 17/15/10                         |                    36.396 |                   36.279 |               ±1 |
