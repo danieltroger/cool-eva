@@ -104,6 +104,7 @@ async function checkInputsAndModes(): Promise<void> {
   let harness = await beginCase({ batt_temp_hi: 30, batt_temp_lo: 30, soc: 10, ambient_temp: 20 });
   await tick(harness);
   const seededAllowance = fuseLimitAmperes({
+    lookAheadSeconds: AUTO_TICK_MS / 1000,
     history: appendFuseSample(seededFuseHistory({ hottestPackCelsius: 30, outsideCelsius: 20 }), {
       amperes: 100,
       seconds: 60,
@@ -413,6 +414,17 @@ async function checkFuseCurrentGap(): Promise<void> {
     nowMs += 70_000;
     await feed({ ...readings, pack_a: missingCurrent ? null : 100 });
     await verifyTick(harness, 70_000, true);
+    if (!missingCurrent) {
+      const expectedAllowance = fuseLimitAmperes({
+        history: harness.fuse.history,
+        temperature: { hottestPackCelsius: readings.batt_temp_hi, outsideCelsius: readings.ambient_temp },
+        lookAheadSeconds: AUTO_TICK_MS / 1000,
+      });
+      assert.ok(
+        Math.abs(latestValue("charge_fuse_allowance_a")! - expectedAllowance) < 1e-6,
+        "live fuse uses the control decision period"
+      );
+    }
     const observed = [latestValue("charge_fuse_allowance_a")!];
     await feed({ pack_a: 100 });
     for (let tickNumber = 0; tickNumber < 5; tickNumber++) {

@@ -1,6 +1,6 @@
 import { ageMs, latestValue } from "../can/signals.ts";
 import { monotonicNow } from "../monotonic.ts";
-import { CHARGE_MANAGER_STATE_DC } from "./auto-curve.ts";
+import { AUTO_TICK_MS, CHARGE_MANAGER_STATE_DC } from "./auto-curve.ts";
 import { chargeReading, inputFault } from "./readings.ts";
 import {
   appendFuseSample,
@@ -60,7 +60,11 @@ export function updateFuseWatch(
         ? "ambient_temp"
         : null);
   return {
-    amps: fuseLimitAmperes({ history: watch.history, temperature: fuseTemperature() }),
+    amps: fuseLimitAmperes({
+      history: watch.history,
+      temperature: fuseTemperature(),
+      lookAheadSeconds: AUTO_TICK_MS / 1000,
+    }),
     fallback,
   };
 }

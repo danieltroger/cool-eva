@@ -4,7 +4,7 @@ import { monotonicNow, since } from "../monotonic.ts";
 import type { VcuParameterRow } from "../vcu/snapshot.ts";
 import type { ChargeCurvePoint, ChargeLimitsView, ChargeLimitView } from "../ws.ts";
 import type { ChargeAutomatic } from "./auto.ts";
-import { CHARGE_MANAGER_STATE_DC } from "./auto-curve.ts";
+import { AUTO_TICK_MS, CHARGE_MANAGER_STATE_DC } from "./auto-curve.ts";
 import { forecastCharge, forecastMinutesToTarget, type ForecastInput, type ForecastSample } from "./forecast.ts";
 import { chargeReading, inputFault } from "./readings.ts";
 import { uncappedChargeCeiling } from "../../public/lib/charge-curve.js";
@@ -41,6 +41,7 @@ export function chargeForecastInput(
   if (Object.values(readings).some(reading => reading.value === null)) return null;
   return {
     socPercent: readings.socPercent.value!,
+    lookAheadSeconds: AUTO_TICK_MS / 1000,
     hottestCelsius: readings.hottestCelsius.value!,
     coldestCelsius: readings.coldestCelsius.value!,
     coolantInletCelsius: readings.coolantInletCelsius.value!,
