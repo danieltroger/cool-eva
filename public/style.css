@@ -323,6 +323,12 @@
 .signal-row > :first-child {
   overflow-wrap: anywhere;
 }
+.layout-card:has(> .signal-row) {
+  gap: 0;
+}
+.layout-card > .signal-row:last-child {
+  border-bottom: 0;
+}
 .signal-reading {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
