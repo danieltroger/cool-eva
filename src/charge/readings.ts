@@ -9,7 +9,7 @@ export function readChargeLimits(
   ceiling: number,
   riderCeilingAmps: number,
   hold: { amps: number | null; fault: string | null },
-  fuse: { amps: number; fault: string | null },
+  fuse: { amps: number },
   options: { coolantProbesEnabled?: boolean; radiatorFanEnabled?: boolean }
 ): { limits: LimitValue[]; faults: string[] } {
   const limits: LimitValue[] = [{ id: "riderCeiling", amps: Math.min(ceiling, riderCeilingAmps) }];
@@ -50,7 +50,7 @@ export function readChargeLimits(
       : platingLimitAmperes(coldest.value, stateOfCharge.value),
     inputFault(coldest, stateOfCharge)
   );
-  addLimit(limits, faults, "fuse", fuse.amps, fuse.fault);
+  addLimit(limits, faults, "fuse", fuse.amps, null);
   addLimit(limits, faults, "temperatureHold", hold.amps, hold.fault);
   return { limits, faults };
 }

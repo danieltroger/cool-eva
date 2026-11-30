@@ -125,19 +125,16 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     if (session !== undefined && session.value !== context.lastSessionState) {
       context.lastSessionState = session.value;
       forgetSession(context);
-    } else {
-      const observed = changed["dc_charge_limit_selected_a"];
-      if (
-        observed !== undefined &&
-        observed.value >= 1 &&
-        observed.value <= (latestValue("fast_dc_limit_max_a") ?? 0) &&
-        chargeReading("dc_charge_limit_selected_a").fault === null
-      ) {
+    }
+    const observed = changed["dc_charge_limit_selected_a"];
+    if (observed !== undefined && observed.value >= 1 && chargeReading("dc_charge_limit_selected_a").fault === null) {
+      const riderSetpoint = isRiderSetpoint(context, observed.value);
+      if (riderSetpoint || context.commandInForceAmps !== null) {
         context.commandInForceAmps = observed.value;
-        if (isRiderSetpoint(context, observed.value)) {
-          context.riderCeilingAmps = observed.value;
-          void runTick(context);
-        }
+      }
+      if (riderSetpoint) {
+        context.riderCeilingAmps = observed.value;
+        void runTick(context);
       }
     }
     if (changed["pack_a"] !== undefined || session !== undefined) {
@@ -154,10 +151,7 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
       context.offWritePending = mode === "off" && (switchingOff || context.offWritePending);
       context.mode = mode;
       publishMode(context);
-      setReason(context, decide(context).reason);
-      if (switchingOff) {
-        void runTick(context);
-      }
+      void runTick(context, switchingOff);
       console.warn(`charge-auto: mode set to ${mode}`);
     },
     noteChargeCurrentOutgoing: (amps, origin) => {
@@ -204,7 +198,7 @@ interface AutoContext {
   unsubscribe: (() => void) | null;
 }
 
-async function runTick(context: AutoContext): Promise<void> {
+async function runTick(context: AutoContext, sendCommand = true): Promise<void> {
   if (context.inFlight) {
     // A command outlasting a tick is not a reason to send another one at the same pack.
     return;
@@ -213,7 +207,7 @@ async function runTick(context: AutoContext): Promise<void> {
   try {
     decision = decide(context);
     setReason(context, decision.reason);
-    if (decision.kind !== "command") {
+    if (!sendCommand || decision.kind !== "command") {
       return;
     }
     context.inFlight = true;
@@ -256,7 +250,7 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
     enabled: context.mode === "automatic",
     packTemperatureC,
     packTemperatureAgeMs: ageMs("batt_temp_hi"),
-    packTemperaturePlausible: packTemperatureC !== null,
+    packTemperaturePlausible: true,
     chargeManagerState: latestValue("charge_manager_state"),
     chargeManagerStateAgeMs: ageMs("charge_manager_state"),
     ceilingAmps: ceiling,
@@ -301,16 +295,19 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
     fuse,
     context.options
   );
-  const faultState = faults.join("; ");
+  const faultState = [...faults, ...(fuse.fallback === null ? [] : [`fuse fallback: ${fuse.fallback}`])].join("; ");
   if (faultState !== context.faultState) {
-    console.warn(`charge-auto: limit faults ${faultState || "cleared"}`);
+    console.warn(`charge-auto: limit inputs ${faultState || "cleared"}`);
     context.faultState = faultState;
   }
   const minimum = composeLimits(limits);
   record("charge_request_limit", CHARGE_REQUEST_LIMIT_IDS.indexOf(minimum.bindingId));
   const inForce = commandInForce(context);
-  let amps = Math.max(1, Math.min(ceiling, Math.floor(minimum.amps)));
+  let amps = Math.max(1, Math.floor(minimum.amps));
   if (faults.length > 0) {
+    if (inForce === null) {
+      return { kind: "hold", reason: hold.decision.reason };
+    }
     amps = Math.min(amps, inForce);
   }
   return amps === inForce
@@ -378,7 +375,7 @@ function forgetSession(context: AutoContext): void {
   }
   context.samples.length = 0;
   context.socSamples.length = 0;
-  setReason(context, decide(context).reason);
+  void runTick(context, false);
 }
 
 // Byte-identical echoes were measured in 21/21 sends; see docs/charge-auto.md, "Taking it back".
@@ -405,14 +402,8 @@ function stateOf(context: AutoContext): ChargeAutoState {
   };
 }
 
-function commandInForce(context: AutoContext): number {
-  return Math.max(
-    1,
-    context.commandInForceAmps ??
-      chargeReading("dc_charge_limit_selected_a").value ??
-      latestValue("fast_dc_limit_max_a") ??
-      1
-  );
+function commandInForce(context: AutoContext): number | null {
+  return context.commandInForceAmps;
 }
 
 export const CHARGE_REQUEST_LIMIT_IDS: readonly ChargeLimitId[] = [

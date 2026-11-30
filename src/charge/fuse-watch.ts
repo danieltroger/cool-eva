@@ -10,20 +10,19 @@ import {
   type FuseHistory,
 } from "./limits/fuse.ts";
 
-export function startFuseWatch(
-  commandInForce: number = chargeReading("dc_charge_limit_selected_a").value ??
-    chargeReading("fast_dc_limit_max_a").value ??
-    1
-): FuseWatch {
+export function startFuseWatch(commandInForce: number | null = null): FuseWatch {
   return {
     history: seededFuseHistory(fuseTemperature()),
     atMs: monotonicNow(),
-    amperes: Math.max(0, chargeReading("pack_a").value ?? commandInForce),
+    amperes: Math.max(0, chargeReading("pack_a").value ?? commandInForce ?? NaN),
     inDc: chargeReading("charge_manager_state").value === CHARGE_MANAGER_STATE_DC,
   };
 }
 
-export function updateFuseWatch(watch: FuseWatch, commandInForce: number): { amps: number; fault: string | null } {
+export function updateFuseWatch(
+  watch: FuseWatch,
+  commandInForce: number | null
+): { amps: number; fallback: string | null } {
   const nowMs = monotonicNow();
   const current = chargeReading("pack_a");
   const inDc = chargeReading("charge_manager_state").value === CHARGE_MANAGER_STATE_DC;
@@ -41,25 +40,24 @@ export function updateFuseWatch(watch: FuseWatch, commandInForce: number): { amp
         : watch.atMs;
   const chargedUntilMs = Math.max(watch.atMs, Math.min(nowMs, dcUntilMs));
   const sampleUntilMs = Math.max(watch.atMs, Math.min(chargedUntilMs, measuredUntilMs));
-  watch.history = appendFuseSample(watch.history, {
-    amperes: watch.inDc ? watch.amperes : 0,
-    seconds: (sampleUntilMs - watch.atMs) / 1000,
-  });
-  watch.history = appendFuseSample(watch.history, {
-    amperes: watch.inDc ? commandInForce : 0,
-    seconds: (chargedUntilMs - sampleUntilMs) / 1000,
-  });
-  watch.history = appendFuseSample(watch.history, { amperes: 0, seconds: (nowMs - chargedUntilMs) / 1000 });
+  appendInterval(watch, watch.inDc ? watch.amperes : 0, sampleUntilMs - watch.atMs);
+  appendInterval(watch, watch.inDc ? (commandInForce ?? NaN) : 0, chargedUntilMs - sampleUntilMs);
+  appendInterval(watch, 0, nowMs - chargedUntilMs);
   watch.inDc = inDc;
   watch.atMs = nowMs;
-  watch.amperes = inDc ? Math.max(0, current.value ?? commandInForce) : 0;
+  watch.amperes = inDc ? Math.max(0, current.value ?? commandInForce ?? NaN) : 0;
   const hottest = chargeReading("batt_temp_hi");
   const outside = chargeReading("ambient_temp");
-  const fault =
-    inputFault(hottest, outside) ?? (fuseContinuousAmperes(fuseTemperature()) === 0 ? "ambient_temp" : null);
+  const fallback =
+    inputFault(hottest, outside, current) ??
+    (!watch.history.elementHeat.every(Number.isFinite)
+      ? "pack_a"
+      : fuseContinuousAmperes(fuseTemperature()) === 0
+        ? "ambient_temp"
+        : null);
   return {
-    amps: fault === null ? fuseLimitAmperes({ history: watch.history, temperature: fuseTemperature() }) : 75,
-    fault,
+    amps: fuseLimitAmperes({ history: watch.history, temperature: fuseTemperature() }),
+    fallback,
   };
 }
 
@@ -75,4 +73,10 @@ export interface FuseWatch {
   atMs: number;
   amperes: number;
   inDc: boolean;
+}
+
+function appendInterval(watch: FuseWatch, amperes: number, milliseconds: number): void {
+  if (milliseconds > 0) {
+    watch.history = appendFuseSample(watch.history, { amperes, seconds: milliseconds / 1000 });
+  }
 }
