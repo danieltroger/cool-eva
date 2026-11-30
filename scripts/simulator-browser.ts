@@ -279,19 +279,18 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
   await refused(
     page,
     "/charge-auto",
-    () => button(page, "Resume", false, "document.querySelector('.charge-auto-control')"),
+    () => button(page, "Switch on", false, "document.querySelector('.charge-controls')"),
     "charge-auto",
     theme,
     shots,
-    "Unavailable"
+    "Could not change charge control."
   );
   assert.equal(
     await evaluateOnPage(
       page,
-      `document.querySelector('.charge-auto-control [role=status]').title.includes(${JSON.stringify(SIMULATOR_MESSAGE)})`
+      `document.querySelector('[data-auto-status]').title.includes(${JSON.stringify(SIMULATOR_MESSAGE)})`
     ),
-    true,
-    "The short Charge status retains the simulator's refusal reason in its tooltip."
+    true
   );
   await evaluateOnPage(
     page,

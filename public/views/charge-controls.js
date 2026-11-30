@@ -1,0 +1,213 @@
+// @ts-check
+import van from "../vendor/van-1.6.1.js";
+import { chargeLimits, valueOf } from "../lib/store.js";
+import { freshValue } from "../lib/reading-status.js";
+import { writesEnabled, liveCeiling, onChargeSessionEnd } from "../lib/charge-write.js";
+import { settings } from "../lib/settings.js";
+import { chargeEdit } from "../lib/charge-edit.js";
+import { arm, armed, armDwellElapsed, refuseKeyRepeat } from "../lib/arming.js";
+import { request } from "../lib/transport.js";
+
+export function ChargeCurveControls() {
+  return div(
+    { class: "layout-field-group", hidden: () => !writesEnabled() },
+    div(
+      { class: "layout-field" },
+      span({ class: "charge-label" }, "Charge curve ceiling"),
+      div(
+        { class: "charge-control-row" },
+        div(
+          { class: "layout-row charge-entry" },
+          input({
+            class: "probe-input charge-input",
+            name: "charge-curve-ceiling",
+            type: "number",
+            inputmode: "numeric",
+            min: 1,
+            max: () => liveCeiling("dc"),
+            "aria-label": "Charge curve ceiling in amperes",
+            disabled: () => busy.val || liveCeiling("dc") === null,
+            value: () => ceilingEdit().text,
+            oninput: event => {
+              ceilingDraft.val = /** @type {HTMLInputElement} */ (event.target).value;
+              armed.val = "";
+            },
+          }),
+          span({ class: "unit" }, "A")
+        ),
+        button(
+          {
+            class: "control-button writes",
+            disabled: () => busy.val || !ceilingEdit().changed,
+            onkeydown: refuseKeyRepeat,
+            onclick: setCeiling,
+          },
+          () => (armed.val === "charge-curve-ceiling" ? "Confirm" : "Set")
+        )
+      )
+    ),
+    div(
+      { class: "layout-field" },
+      div(
+        { class: "layout-compact-stack" },
+        span({ class: "charge-label" }, "Optimised charge curve"),
+        span({ class: "charge-sub", "data-auto-status": "", role: "status", title: () => failure.val }, () =>
+          failure.val
+            ? "Could not change charge control."
+            : automatic()
+              ? "Only disable in emergencies"
+              : "Off for this charge"
+        )
+      ),
+      button(
+        {
+          class: () => (automatic() ? "service-button service-danger" : "control-button"),
+          "data-charge-action": "automatic",
+          disabled: () => busy.val,
+          onclick: () => (automatic() ? showWarning() : void postControl("mode", "automatic")),
+        },
+        () => (automatic() ? "Switch off" : "Switch on")
+      )
+    )
+  );
+}
+
+export function ChargePlanningControl() {
+  return div(
+    { class: "planning-row" },
+    div(
+      { class: "layout-row charge-entry" },
+      span({ class: "charge-label" }, "Fast to"),
+      input({
+        class: "probe-input charge-input",
+        name: "planning-target",
+        type: "number",
+        inputmode: "numeric",
+        min: 1,
+        max: 100,
+        "aria-label": "Planning target percentage",
+        value: () => targetDraft.val ?? String(chargeLimits.val?.targetSocPercent ?? target.val),
+        disabled: () => busy.val,
+        oninput: event => {
+          targetDraft.val = /** @type {HTMLInputElement} */ (event.target).value;
+        },
+        onchange: () => {
+          const edit = chargeEdit(targetDraft.rawVal, target.rawVal, 1, 100);
+          if (edit.value !== null) {
+            void postControl("target", String(edit.value));
+          }
+        },
+      }),
+      span({ class: "unit" }, "%")
+    ),
+    span({ class: "planning-estimate", "data-planning-estimate": "" }, () => {
+      const view = chargeLimits.val;
+      if (!view) return "";
+      const minutes = view.forecast?.minutesToTarget;
+      return minutes === null || minutes === undefined ? "—" : `≈ ${Math.ceil(minutes)} min`;
+    })
+  );
+}
+
+const { button, dialog, div, h2, input, p, span } = van.tags;
+const busy = van.state(false);
+const failure = van.state("");
+const target = van.state(80);
+const targetDraft = van.state(/** @type {string|null} */ (null));
+const ceilingDraft = van.state(/** @type {string|null} */ (null));
+van.derive(() => {
+  const view = chargeLimits.val;
+  if (view) {
+    target.val = view.targetSocPercent;
+  }
+});
+onChargeSessionEnd(() => {
+  ceilingDraft.val = null;
+});
+
+function automatic() {
+  if (chargeLimits.val) return chargeLimits.val.requestAmps !== null;
+  const mode = valueOf("charge_auto_mode");
+  return mode === null ? settings.val?.active.automaticDcChargingEnabled === true : mode === 1;
+}
+
+function ceilingEdit() {
+  const ceiling = chargeLimits.val?.limits.find(limit => limit.id === "riderCeiling");
+  return chargeEdit(
+    ceilingDraft.val,
+    ceiling?.amps ?? freshValue("fast_dc_target_a") ?? liveCeiling("dc"),
+    1,
+    liveCeiling("dc")
+  );
+}
+
+function setCeiling() {
+  if (armed.rawVal !== "charge-curve-ceiling") {
+    arm("charge-curve-ceiling");
+    return;
+  }
+  if (!armDwellElapsed()) return;
+  const value = ceilingEdit().value;
+  if (value !== null) {
+    void postControl("ceiling", String(value));
+  }
+  armed.val = "";
+}
+
+function showWarning() {
+  const warning = dialog(
+    { class: "confirmation-dialog", "aria-labelledby": "charge-warning-title" },
+    div(
+      { class: "layout-stack" },
+      h2({ id: "charge-warning-title" }, "Switch off charge curve?"),
+      p("With modified VCU and BMS configs, charging without this control may damage the battery."),
+      div(
+        { class: "layout-row-end" },
+        button({ class: "control-button", onclick: () => warning.close() }, "Cancel"),
+        button(
+          {
+            class: "service-button service-danger",
+            onclick: () => {
+              warning.close();
+              void postControl("mode", "off");
+            },
+          },
+          "Switch off"
+        )
+      )
+    )
+  );
+  warning.addEventListener("close", () => warning.remove(), { once: true });
+  document.querySelector(".charge-view")?.append(warning);
+  warning.showModal();
+}
+
+/** @param {"mode"|"target"|"ceiling"} key @param {string} value */
+async function postControl(key, value) {
+  busy.val = true;
+  failure.val = "";
+  try {
+    const response = await request(`/charge-auto?${new URLSearchParams({ [key]: value })}`, {
+      method: "POST",
+      cache: "no-store",
+      headers: { "X-Cool-Eva": "charge-auto" },
+    });
+    const payload = /** @type {import("../../src/http/charge-auto.ts").ChargeAutoResponse} */ (await response.json());
+    if (!response.ok || payload.message) {
+      failure.val = payload.message ?? "The request was refused.";
+      return;
+    }
+    if (key === "target") {
+      target.val = Number(value);
+      targetDraft.val = null;
+    }
+    if (key === "ceiling") {
+      ceilingDraft.val = null;
+    }
+  } catch (error) {
+    failure.val = "Could not reach the Pi.";
+    console.warn("charge-control: request failed", error);
+  } finally {
+    busy.val = false;
+  }
+}

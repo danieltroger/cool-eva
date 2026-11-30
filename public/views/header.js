@@ -4,6 +4,7 @@ import van from "../vendor/van-1.6.1.js";
 import { connection, signalState, systemStatus } from "../lib/store.js";
 import { destination, destinationSection, moreSection, navigationTab, openDestination } from "../lib/destination.js";
 import { currentView, showView, hashForView, TABS } from "../lib/router.js";
+import { settings } from "../lib/settings.js";
 
 const { a, div, header, nav, span } = van.tags;
 
@@ -67,11 +68,21 @@ function HeaderSwitch() {
       )
     );
   }
-  const views = tab === "ride" ? ["ride", "cooling"] : tab === "hypermile" ? ["hypermile", "cells"] : [];
+  const views =
+    tab === "ride"
+      ? ["ride", "cooling"]
+      : tab === "hypermile"
+        ? ["hypermile", "cells"]
+        : tab === "charge" && settings.val?.active.customBmsConfigurationFlashed
+          ? ["charge", "chargeLimits"]
+          : [];
   if (views.length === 0) return span();
   return nav(
-    { class: "header-switch layout-row", "aria-label": `${tab === "hypermile" ? "Range" : "Ride"} views` },
-    .../** @type {("ride" | "cooling" | "hypermile" | "cells")[]} */ (views).map(view =>
+    {
+      class: "header-switch layout-row",
+      "aria-label": `${tab === "hypermile" ? "Range" : tab === "charge" ? "Charge" : "Ride"} views`,
+    },
+    .../** @type {import("../lib/router.js").ViewName[]} */ (views).map(view =>
       a(
         {
           href: hashForView(view),
@@ -83,7 +94,7 @@ function HeaderSwitch() {
             showView(view);
           },
         },
-        view === "hypermile" ? "Range" : view[0].toUpperCase() + view.slice(1)
+        view === "hypermile" ? "Range" : view === "chargeLimits" ? "Limits" : view[0].toUpperCase() + view.slice(1)
       )
     )
   );

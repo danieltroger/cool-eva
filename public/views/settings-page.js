@@ -66,17 +66,20 @@ export function SettingsPage() {
         "Only enable after flashing. This changes how pack temperature is interpreted."
       )
     ),
-    Section(
-      "charging",
-      "Charging",
-      () =>
-        !settings.val?.ok
-          ? "Unconfirmed"
-          : savedBoolean("automaticDcChargingEnabled")
-            ? "Auto reduction allowed"
-            : "Auto reduction off",
-      BooleanField("automaticDcChargingEnabled", "Allow automatic current reduction", "")
-    ),
+    () =>
+      settings.val?.active.customBmsConfigurationFlashed
+        ? Section(
+            "charging",
+            "Charging",
+            () =>
+              !settings.val?.ok
+                ? "Unconfirmed"
+                : savedBoolean("automaticDcChargingEnabled")
+                  ? "Auto reduction allowed"
+                  : "Auto reduction off",
+            BooleanField("automaticDcChargingEnabled", "Allow automatic current reduction", "")
+          )
+        : span({ hidden: true }),
     Section(
       "connections",
       "Connections",

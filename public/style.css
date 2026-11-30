@@ -2598,3 +2598,163 @@ body {
   min-height: var(--size-touch);
   padding: var(--space-2) var(--space-3);
 }
+
+/* Fields share a box while retaining their own input and confirmation state. */
+.layout-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  min-height: var(--size-touch);
+}
+.layout-field > .charge-label,
+.layout-field > .layout-compact-stack {
+  grid-column: 1;
+}
+.layout-field > .charge-control-row,
+.layout-field > button {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.layout-field > .charge-control-status {
+  grid-column: 1;
+  grid-row: 2;
+  font-size: var(--text-xs);
+}
+.layout-fields > * + * {
+  border-top: 1px solid var(--tile-edge);
+  padding-top: var(--space-3);
+}
+.layout-field .charge-control-row {
+  display: flex;
+  gap: var(--space-2);
+}
+.layout-field .charge-entry .charge-input,
+.planning-row .charge-input {
+  width: 54px;
+  text-align: center;
+  appearance: textfield;
+}
+.charge-view .charge-input::-webkit-inner-spin-button,
+.charge-view .charge-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.layout-field .charge-entry .unit,
+.planning-row .unit {
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.layout-field .charge-sub {
+  font-size: var(--text-xs);
+}
+.charge-sub:empty {
+  display: none;
+}
+.limit-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--size-touch);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+.chevron {
+  font-size: var(--text-lg);
+  color: var(--sub);
+}
+.chart-text {
+  fill: var(--sub);
+  font-size: 11px;
+}
+.curve-line {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.curve-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  color: var(--sub);
+  font-size: var(--text-xs);
+}
+.curve-legend > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.planning-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--size-touch);
+  gap: var(--space-2);
+}
+.planning-estimate {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.layout-card.value-list {
+  gap: 0;
+  padding-block: var(--space-1);
+}
+.value-list .signal-row:last-child {
+  border-bottom: 0;
+}
+.confirmation-dialog {
+  width: calc(100% - var(--space-5) * 2);
+  max-width: 366px;
+  margin: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--tile-edge);
+  border-radius: var(--radius);
+  background: var(--tile);
+  color: var(--fg);
+  font: inherit;
+}
+.confirmation-dialog::backdrop {
+  background: #000a;
+}
+.confirmation-dialog h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 500;
+}
+.confirmation-dialog p {
+  margin: 0;
+  color: var(--label);
+}
+.layout-field-group {
+  display: contents;
+}
+.layout-fields > .layout-field-group > .layout-field {
+  border-top: 1px solid var(--tile-edge);
+  padding-top: var(--space-3);
+}
+.layout-field > .layout-compact-stack {
+  gap: var(--space-1);
+}
+.layout-tight-stack,
+.layout-card.layout-tight-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--space-1);
+}
+.layout-field .control-button {
+  padding-inline: var(--space-2);
+}
+.layout-field .charge-input,
+.planning-row .charge-input {
+  background: var(--bg);
+}
+.layout-field > .charge-label,
+.layout-field > .layout-compact-stack {
+  grid-row: 1 / 3;
+}
+.layout-field:has(> .charge-control-status) > .charge-label {
+  grid-row: 1;
+}

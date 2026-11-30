@@ -2,6 +2,9 @@ import { WebSocketServer, WebSocket } from "ws";
 import type { Server } from "http";
 import { snapshot, onChange, type LiveValue } from "./can/signals.ts";
 import type { KeepAwakeStatus } from "./vcu/keep-awake.ts";
+import type { ChargeLimitId } from "./charge/limits/compose.ts";
+
+export type { ChargeLimitId } from "./charge/limits/compose.ts";
 
 // Event-driven push to the phone dashboard:
 //   • full snapshot on connect
@@ -35,6 +38,32 @@ export interface DashboardMessage {
   ts: number;
   signals: Record<string, LiveValue>;
   system?: DashboardSystemStatus;
+  charge?: ChargeLimitsView;
+}
+
+export interface ChargeLimitView {
+  id: ChargeLimitId;
+  /** Whole amps; null where no value exists. */
+  amps: number | null;
+  /** The signal key whose reading failed, or null. */
+  fault: string | null;
+}
+
+export interface ChargeCurvePoint {
+  socPercent: number;
+  amps: number;
+  limitId: ChargeLimitId;
+}
+
+export interface ChargeLimitsView {
+  bindingId: ChargeLimitId;
+  /** Null when the control asks nothing: off or not allowed. */
+  requestAmps: number | null;
+  targetSocPercent: number;
+  limits: ChargeLimitView[];
+  history: ChargeCurvePoint[];
+  /** Ends at the taper knee or the bike's limit; null when off. */
+  forecast: { points: ChargeCurvePoint[]; minutesToTarget: number | null } | null;
 }
 
 export interface DashboardSystemStatus {

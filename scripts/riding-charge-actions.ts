@@ -138,12 +138,6 @@ export async function checkChargeActions(page: HeadlessPage, file: string) {
       "zero retains explicit remove-limit wording"
     );
     await typeInput(page, "charge-soc-limit-pct", "85");
-    await click(page, "automatic");
-    await waitOnPage(
-      page,
-      "chargePreviewRequests.filter(entry=>entry.action==='automatic'&&entry.method==='POST').length===1",
-      "automatic reduction keeps its one-tap permission"
-    );
     await assertChargeLayout(page);
 
     await openPreview(page, file, "#charge", `stop-${theme}`, "&charge-scene=warm");

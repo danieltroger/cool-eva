@@ -34,6 +34,7 @@ export const ROUTES = /** @type {const} */ ([
   { name: "hypermile", tab: "hypermile", label: "Range", hash: "#hypermile" },
   { name: "cells", tab: "hypermile", label: "Cells", hash: "#hypermile/cells" },
   { name: "charge", tab: "charge", label: "Charge", hash: "#charge" },
+  { name: "chargeLimits", tab: "charge", label: "Limits", hash: "#charge/limits" },
   { name: "all", tab: "more", label: "All signals", hash: "#all" },
   { name: "faults", tab: "faults", label: "Faults", hash: "#faults" },
   { name: "more", tab: "more", label: "Settings", hash: "#more" },

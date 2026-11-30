@@ -26,7 +26,7 @@ async function checkRefusedTarget(
   await evaluateOnPage(page, `ridingPreview('lib/theme.js').themePreference.val=${JSON.stringify(theme)}`);
   await waitOnPage(
     page,
-    "document.querySelector('[data-current-status]')?.textContent==='Bike requests 32 A'",
+    "document.querySelector('[data-current-status]')?.textContent==='Set on bike'",
     "held current request"
   );
   await evaluateOnPage(
@@ -153,7 +153,7 @@ async function checkAcLimits(
       "An AC allowance never uses the DC temperature curve."
     );
     assert.equal(
-      await evaluateOnPage(page, "document.querySelector('.charge-auto-control').getBoundingClientRect().height"),
+      await evaluateOnPage(page, "document.querySelector('.charge-auto-control')?.getBoundingClientRect().height ?? 0"),
       0
     );
     assert.equal(
@@ -200,26 +200,31 @@ async function checkChargeDirectionAndToggle(
       await capture(`charge-power-out-${theme}`);
     }
   }
-  await openPreview(page, file, "#charge", `active-toggle-${theme}`, "&charge-scene=warm");
+  assert.equal(
+    await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]')"),
+    null,
+    "A stock bike has no automatic control."
+  );
+  await openPreview(page, file, "#charge", `active-toggle-${theme}`, "&charge-scene=warm&charge-screen=hot");
   await waitOnPage(
     page,
-    "document.querySelector('[data-auto-status]')?.textContent==='Paused for this charge'",
-    "paused controller"
+    "document.querySelector('[data-auto-status]')?.textContent==='Only disable in emergencies'",
+    "optimised curve"
   );
+  await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]').click()");
+  await waitOnPage(page, "!!document.querySelector('dialog[open]')", "native confirmation");
   assert.equal(
-    await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]').textContent"),
-    "Resume"
+    await evaluateOnPage(page, "ridingPreview('lib/store.js').chargeLimits.rawVal.requestAmps"),
+    69,
+    "Opening the warning changes no current."
   );
-  await evaluateOnPage(page, "chargePreviewAutoReason=0;pushPatch({charge_auto_reason:[0,'','charge']})");
+  await evaluateOnPage(page, "document.querySelector('dialog .service-danger').click()");
   await waitOnPage(
     page,
-    "document.querySelector('[data-auto-status]')?.textContent==='Active for this charge'",
-    "active controller"
+    "document.querySelector('[data-auto-status]')?.textContent==='Off for this charge'",
+    "confirmed off"
   );
-  assert.equal(
-    await evaluateOnPage(page, "document.querySelector('[data-charge-action=automatic]').textContent"),
-    "Switch off"
-  );
+  assert.equal(await evaluateOnPage(page, "ridingPreview('lib/store.js').chargeLimits.rawVal.forecast"), null);
   await assertChargeLayout(page);
   if (capture) {
     await capture(`charge-automatic-${theme}`);
@@ -262,9 +267,9 @@ async function checkIdle(page: HeadlessPage, file: string, theme: string) {
   assert.deepEqual(
     await evaluateOnPage(
       page,
-      "[...document.querySelectorAll('.charge-view .tile')].filter(element=>element.getBoundingClientRect().height>0).map(element=>element.classList.contains('charge-idle')?'idle':element.classList.contains('charge-soc-control')?'limit':element.className)"
+      "[...document.querySelectorAll('.charge-view .tile')].filter(element=>element.getBoundingClientRect().height>0).map(element=>element.classList.contains('charge-idle')?'idle':element.classList.contains('charge-controls')?'controls':element.className)"
     ),
-    ["idle", "limit"]
+    ["idle", "controls"]
   );
   assert.equal(
     await evaluateOnPage(page, "document.querySelector('[data-charge-power],.charge-chart,[data-charge-eta]')"),

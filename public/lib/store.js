@@ -10,6 +10,7 @@ import { BLE_MODE, openStream, abandonSilentSession, restoreRememberedPi } from 
 
 /** @typedef {import("../../src/can/signals.ts").LiveValue} LiveValue */
 /** @typedef {import("../../src/ws.ts").DashboardMessage} DashboardMessage */
+/** @typedef {import("../../src/ws.ts").ChargeLimitsView} ChargeLimitsView */
 
 // The live signal store: one VanJS state per CAN signal, fed by the WebSocket.
 //
@@ -41,6 +42,7 @@ export const connection = van.state(/** @type {import("./connection.js").LinkSta
  * battery to animate noise.
  */
 export const chartTick = van.state(0);
+export const chargeLimits = van.state(/** @type {ChargeLimitsView | null} */ (null));
 
 /** Server clock from the last message, so staleness is judged the same way it is logged. */
 export const serverTime = van.state(0);
@@ -313,6 +315,9 @@ const CHART_TICK_MS = 500;
  */
 export function apply(message) {
   serverTime.val = message.ts;
+  if (message.type === "snapshot") {
+    chargeLimits.val = message.charge ?? null;
+  }
   if (message.system) {
     systemStatus.val = message.system;
   }

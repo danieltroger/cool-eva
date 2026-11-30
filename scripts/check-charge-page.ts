@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
+import { limitValue, limitSentence } from "../public/views/charge-limits.js";
+import type { ChargeLimitsView } from "../src/ws.ts";
 import { chargeConfirmationText } from "../public/lib/charge-command-display.js";
 import { chargeEdit } from "../public/lib/charge-edit.js";
 import { canonicalHash, ROUTES, tabFromHash } from "../public/lib/router.js";
 
 assert.deepEqual(
   ROUTES.filter(route => route.tab === "charge").map(route => route.name),
-  ["charge"]
+  ["charge", "chargeLimits"]
 );
 for (const hash of ["#charge/controls", "#charge/pack-cooling", "#CHARGE/CONTROLS"]) {
   assert.deepEqual(canonicalHash(hash), { tab: "charge", view: "charge", rewriteTo: "#charge", named: true });
@@ -84,5 +86,22 @@ assert.deepEqual(
 );
 
 console.log(
-  "✓ one Charge route, legacy links, live defaults, stable drafts, no-op suppression and bounded whole-number requests"
+  "✓ Charge and Limits routes, legacy links, live defaults, stable drafts, no-op suppression and bounded whole-number requests"
 );
+
+const curveView: ChargeLimitsView = {
+  bindingId: "heat",
+  requestAmps: 69,
+  targetSocPercent: 80,
+  limits: [{ id: "heat", amps: 69, fault: null }],
+  history: [],
+  forecast: { points: [], minutesToTarget: null },
+};
+assert.equal(limitValue({ id: "plating", amps: 597, fault: null }), "597 A");
+assert.equal(limitValue({ id: "tooHot", amps: null, fault: null }), "—");
+assert.equal(limitValue({ id: "heat", amps: 69, fault: "coolant_in" }), "fault");
+assert.equal(limitValue({ id: "station", amps: 125, fault: null }, "heat"), "—");
+assert.equal(limitValue({ id: "station", amps: 31, fault: null }, "station"), "31 A");
+assert.equal(limitSentence(curveView), "Limited by heat · 69 A");
+assert.equal(limitSentence({ ...curveView, requestAmps: null }), "Charge curve off");
+assert.equal(limitSentence(null), "—");

@@ -35,6 +35,7 @@ const COVERAGE = {
   hypermile: "fixed",
   cells: "fixed",
   charge: "scrolling",
+  chargeLimits: "scrolling",
   all: "scrolling",
   faults: "scrolling",
   more: "scrolling",
@@ -78,7 +79,11 @@ export async function checkRidingBrowser(page: HeadlessPage, previewFile: string
           previewFile,
           route.hash,
           `${geometry.height}-${theme}-${route.name}`,
-          route.tab === "charge" ? "&charge-scene=warm" : ""
+          route.name === "chargeLimits"
+            ? "&charge-scene=warm&charge-screen=hot"
+            : route.tab === "charge"
+              ? "&charge-scene=warm"
+              : ""
         );
         await evaluateOnPage(page, `ridingPreview("lib/theme.js").themePreference.val = ${JSON.stringify(theme)}`);
         await evaluateOnPage(page, FRAME);
@@ -103,6 +108,9 @@ export async function checkRidingBrowser(page: HeadlessPage, previewFile: string
           await assertAllContent(page);
         } else if (route.name === "charge") {
           await assertChargeContent(page);
+        } else if (route.name === "chargeLimits") {
+          await waitOnPage(page, "document.querySelectorAll('[data-limit-id]').length===10", "named charge limits");
+          await assertChargeLayout(page);
         } else if (route.name === "faults") {
           await assertFaultsContent(page);
         }

@@ -1,3 +1,13 @@
+import type { ChargeLimitsView, ChargeLimitView } from "../src/ws.ts";
+import { forecastCharge, forecastMinutesToTarget, type ForecastInput } from "../src/charge/forecast.ts";
+import { platingLimitAmperes } from "../src/charge/limits/plating.ts";
+import { heatLimitAmperes } from "../src/charge/limits/heat.ts";
+import { composeLimits, tooHot } from "../src/charge/limits/compose.ts";
+import { emptyFuseHistory, appendFuseSample, fuseLimitAmperes } from "../src/charge/limits/fuse.ts";
+import { bikeVoltageTaperAmperes } from "../src/charge/limits/bike.ts";
+import { CLAMP_FLOOR_C, LIMP_MODE_TEMP_C } from "../src/can/decode-bms.ts";
+import { chargeCeiling, uncappedChargeCeiling } from "../public/lib/charge-curve.js";
+import { isPlausible } from "../public/lib/bounds.js";
 import { fanLimits } from "../src/http/fan.ts";
 import { CHARGE_AUTO_REASON_TEXT } from "../src/http/charge-auto.ts";
 import { CHARGE_AUTO_REASON, MIN_COMMAND_A } from "../src/charge/auto-curve.ts";
@@ -11,6 +21,36 @@ import { evaluateServiceGate, type ServiceGateReadings } from "../src/vcu/servic
 import { decodeFrame } from "../src/can/decode.ts";
 import { parseHexBytes } from "./captured-vcu-records.ts";
 import { serviceParameterFixtures } from "./preview-service-parameters.ts";
+
+/** Everything the preview's fixtures take from the service rather than inventing. */
+export function serverFacts() {
+  return {
+    serviceParameters: serviceParameterFixtures(),
+    chargeScreens: chargeScreenFixtures(),
+    heartbeatMs: HEARTBEAT_MS,
+    fanLimits: fanLimits(),
+    fanReason: FAN_REASON,
+    fanTemperatureInput: FAN_TEMPERATURE_INPUT,
+    fanModeCode: FAN_MODE_CODE,
+    funGate: FUN_GATE,
+    chargeAutoReason: CHARGE_AUTO_REASON,
+    chargeAutoReasonText: CHARGE_AUTO_REASON_TEXT,
+    chargeAutoFloorAmps: MIN_COMMAND_A,
+    // ⚠️ The gate's own sentences. Both were hand-copied into two templates, and one of them
+    // was a caption no production code could emit for a fortnight — the fixture-quotes-a-string
+    // -the-Pi-cannot-say failure this module exists to stop. `chargingDcEvidence` is built by
+    // the rule rather than named, so a reworded meaning() reaches both previews.
+    inletBlocker: CHARGE_INLET_BLOCKER,
+    chargingDcEvidence: chargeEvidenceMeaning("charge_manager_state", 0x23),
+    ridingGate: gateVerdictFor(RIDING_FRAMES),
+    // …and the numbers that frame decodes to, so the riding scene's speed and rpm tiles and
+    // its gate verdict are one bike. Hand-set tiles beside a derived verdict is the same
+    // two-opinions failure one layer down.
+    ridingSpeedKmh: gateReading(RIDING_FRAMES, "speed_can_kmh"),
+    ridingMotorRpm: gateReading(RIDING_FRAMES, "motor_rpm_can"),
+    refusedGate: gateVerdictFor(REFUSED_FRAMES),
+  };
+}
 
 // The numbers and prose the Pi owns, handed to the design preview's fixtures rather than re-typed
 // beside them. Same argument as the DTC tables scripts/build-service-preview.ts already injects:
@@ -74,31 +114,134 @@ function chargeEvidenceMeaning(key: string, value: number): string {
   return rule.meaning(value);
 }
 
-/** Everything the preview's fixtures take from the service rather than inventing. */
-export function serverFacts() {
-  return {
-    serviceParameters: serviceParameterFixtures(),
-    heartbeatMs: HEARTBEAT_MS,
-    fanLimits: fanLimits(),
-    fanReason: FAN_REASON,
-    fanTemperatureInput: FAN_TEMPERATURE_INPUT,
-    fanModeCode: FAN_MODE_CODE,
-    funGate: FUN_GATE,
-    chargeAutoReason: CHARGE_AUTO_REASON,
-    chargeAutoReasonText: CHARGE_AUTO_REASON_TEXT,
-    chargeAutoFloorAmps: MIN_COMMAND_A,
-    // ⚠️ The gate's own sentences. Both were hand-copied into two templates, and one of them
-    // was a caption no production code could emit for a fortnight — the fixture-quotes-a-string
-    // -the-Pi-cannot-say failure this module exists to stop. `chargingDcEvidence` is built by
-    // the rule rather than named, so a reworded meaning() reaches both previews.
-    inletBlocker: CHARGE_INLET_BLOCKER,
-    chargingDcEvidence: chargeEvidenceMeaning("charge_manager_state", 0x23),
-    ridingGate: gateVerdictFor(RIDING_FRAMES),
-    // …and the numbers that frame decodes to, so the riding scene's speed and rpm tiles and
-    // its gate verdict are one bike. Hand-set tiles beside a derived verdict is the same
-    // two-opinions failure one layer down.
-    ridingSpeedKmh: gateReading(RIDING_FRAMES, "speed_can_kmh"),
-    ridingMotorRpm: gateReading(RIDING_FRAMES, "motor_rpm_can"),
-    refusedGate: gateVerdictFor(REFUSED_FRAMES),
-  };
+function chargeScreenFixtures() {
+  const starts = [
+    ["idle", 46, 23, 20, 18.4, 4000, 80, 340],
+    ["cool", 18.4, 23, 19.24, 19.3, 3900, 80, 310],
+    ["warm", 20.4, 40.85, 37.73, 22.55, 4000, 80, 318],
+    ["hot", 35, 51, 47, 40.2, 4000, 80, 326],
+    ["near", 98.35, 56.99, 50.05, 36.7, 4208, 99, 338],
+    ["past-target", 88.275, 57.99, 51.21, 41.5, 4170, 80, 338],
+  ] as const;
+  return Object.fromEntries(
+    starts.map(
+      ([
+        scene,
+        socPercent,
+        hottestCelsius,
+        coldestCelsius,
+        coolantInletCelsius,
+        highestCellMillivolts,
+        targetSocPercent,
+        voltage,
+      ]) => {
+        const reportedHigh =
+          hottestCelsius < LIMP_MODE_TEMP_C ? Math.min(hottestCelsius, CLAMP_FLOOR_C) : hottestCelsius;
+        const reportedLow =
+          hottestCelsius < LIMP_MODE_TEMP_C ? Math.min(coldestCelsius, CLAMP_FLOOR_C) : coldestCelsius;
+        const temperature = { hottestPackCelsius: hottestCelsius, outsideCelsius: 20 };
+        const fuseHistory = appendFuseSample(emptyFuseHistory(), {
+          amperes: 80,
+          seconds: Math.max(0, ((socPercent - 10) * 64 * 3600) / (80 * 100)),
+        });
+        const input: ForecastInput = {
+          socPercent,
+          hottestCelsius,
+          coldestCelsius,
+          coolantInletCelsius,
+          outsideCelsius: 20,
+          reportedTemperatureClamp: { ceilingCelsius: CLAMP_FLOOR_C, releaseCelsius: LIMP_MODE_TEMP_C },
+          targetSocPercent,
+          bikeSocLimitPercent: 100,
+          bikeCeilingAmps: 80,
+          riderCeilingAmps: 80,
+          fuseHistory,
+        };
+        const signals: Record<string, [number, string, string]> = {
+          soc: [socPercent, "%", "battery"],
+          batt_temp_hi: [hottestCelsius, "°C", "battery"],
+          batt_temp_lo: [coldestCelsius, "°C", "battery"],
+          batt_temp_hi_vcu: [reportedHigh, "°C", "battery"],
+          batt_temp_lo_vcu: [reportedLow, "°C", "battery"],
+          coolant_in: [coolantInletCelsius, "°C", "coolant"],
+          ambient_temp: [20, "°C", "obd"],
+          lmu1_cell1_mv: [highestCellMillivolts, "mV", "battery"],
+          pack_v: [voltage, "V", "battery"],
+          fast_dc_limit_max_a: [80, "A", "charge"],
+          fast_dc_target_a: [80, "A", "charge"],
+          charge_soc_limit_pct: [100, "%", "charge"],
+        };
+        for (const [key, [value, unit, group]] of Object.entries(signals)) {
+          if (!isPlausible(key, value, unit, group)) throw new Error(`Invalid Charge fixture reading: ${key}`);
+        }
+        const limits: ChargeLimitView[] = [
+          { id: "plating", amps: platingLimitAmperes(coldestCelsius, socPercent), fault: null },
+          {
+            id: "heat",
+            amps: heatLimitAmperes({
+              hottestCelsius,
+              stateOfChargePercent: socPercent,
+              targetStateOfChargePercent: targetSocPercent,
+              coolantInletCelsius,
+              fanOn: true,
+            }),
+            fault: null,
+          },
+          { id: "tooHot", amps: tooHot(hottestCelsius), fault: null },
+          { id: "temperatureHold", amps: null, fault: null },
+          { id: "fuse", amps: fuseLimitAmperes({ history: fuseHistory, temperature }), fault: null },
+          { id: "bikeTemperature", amps: uncappedChargeCeiling(reportedLow, reportedHigh), fault: null },
+          {
+            id: "nearlyFull",
+            amps: bikeVoltageTaperAmperes(
+              { highestCellMillivolts, reportedColdestCelsius: reportedLow },
+              { targetMillivolts: 4250, overshootMillivolts: 15, currentGain: 225 }
+            ),
+            fault: null,
+          },
+          { id: "bikeCeiling", amps: 80, fault: null },
+          { id: "station", amps: null, fault: null },
+          { id: "riderCeiling", amps: 80, fault: null },
+        ];
+        const decision = composeLimits(
+          limits.flatMap(limit => (limit.amps === null ? [] : [{ id: limit.id, amps: limit.amps }]))
+        );
+        const requestAmps = Math.max(1, Math.floor(decision.amps));
+        const forecast = [...forecastCharge(input)];
+        const history = [
+          ...forecastCharge({
+            ...input,
+            socPercent: 10,
+            hottestCelsius: scene === "cool" ? 17 : 37,
+            coldestCelsius: scene === "cool" ? 15 : 35,
+            coolantInletCelsius: scene === "cool" ? 15 : 30,
+          }),
+        ]
+          .filter((sample, index) => index % 2 === 0 && sample.soc < socPercent)
+          .map(sample => ({ socPercent: sample.soc, amps: Math.floor(sample.amps), limitId: sample.limitId }));
+        history.push({ socPercent, amps: requestAmps, limitId: decision.bindingId });
+        const view: ChargeLimitsView = {
+          bindingId: decision.bindingId,
+          requestAmps,
+          targetSocPercent,
+          limits: limits.map(limit => ({ ...limit, amps: limit.amps === null ? null : Math.round(limit.amps) })),
+          history,
+          forecast: {
+            points: forecast.map(sample => ({ socPercent: sample.soc, amps: sample.amps, limitId: sample.limitId })),
+            minutesToTarget: forecastMinutesToTarget(forecast, targetSocPercent, decision.bindingId),
+          },
+        };
+        return [
+          scene,
+          {
+            view,
+            signals,
+            requestAmps,
+            highestCellMillivolts,
+            stockCurrent: Math.floor(chargeCeiling(coldestCelsius, hottestCelsius) ?? 0),
+          },
+        ] as const;
+      }
+    )
+  );
 }

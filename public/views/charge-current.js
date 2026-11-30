@@ -29,7 +29,7 @@ import { request } from "../lib/transport.js";
  */
 export function ChargeCurrentControl() {
   return div(
-    { class: "tile layout-card charge-current-control", hidden: () => !sessionLive.val || !writesEnabled() },
+    { class: "layout-field charge-current-control", hidden: () => !sessionLive.val || !writesEnabled() },
     div({ class: "charge-label" }, () => `${chargeType.val === "ac" ? "AC" : "DC"} current request`),
     div({ class: "charge-control-row" }, InputRow(), SetButton()),
     Outcome()
@@ -188,7 +188,7 @@ function Outcome() {
       const reported = reportedCurrent();
       return reported === null
         ? statusWord(readingStatus(chargeType.val === "ac" ? "charge_limit_a" : "fast_dc_target_a"), "Unavailable")
-        : `Bike requests ${reported} A`;
+        : "Set on bike";
     }
   );
 }
