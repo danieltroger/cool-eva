@@ -151,7 +151,7 @@ function checkMonotonicity(): void {
     }
   }
   for (const fanOn of [true, false]) {
-    for (const charge of [10, 40, 50, 55, 60, 65, 70]) {
+    for (let charge = 2; charge <= 78; charge += 2) {
       let previous = 400;
       for (let temperature = 20; temperature <= 62; temperature += 1) {
         const input = {

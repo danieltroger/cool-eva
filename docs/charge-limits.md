@@ -10,7 +10,7 @@ The pure functions in `src/charge/limits/` are an engineering model of this pack
 
 ## Pack and loop model
 
-The pack is 81 groups in series, each two 32 Ah cells in parallel: 64 Ah. `pack-model.ts` exposes its thermal relations and the coldest/hottest rise ratio for a forward simulation. The constants have different evidence behind them:
+The pack is 81 groups in series, each two 32 Ah cells in parallel: 64 Ah. `pack-model.ts` exposes its thermal relations. The constants have different evidence behind them:
 
 | Quantity | Model value | Source or derivation |
 | --- | --: | --- |
@@ -22,7 +22,6 @@ The pack is 81 groups in series, each two 32 Ah cells in parallel: 64 Ah. `pack-
 | Radiator conductance, fan on | 26.2 W/K | Fit to recorded inlet, pack and outside temperatures: 26.19 W/K rounded. |
 | Radiator conductance, fan off | 6 W/K | Engineering judgement; too little independent fan-off charging to identify it. |
 | Initial coolant relaxation | 12 min | Same coolant-trace fit: 12.04 min rounded. This includes retained loop heat, not a measured liquid heat capacity. |
-| Coldest/hottest rise ratio | 0.39/0.55 | Observed °C/min rates at 65–75 A; applying their ratio at all currents and during cooling is judgement. |
 | Recovery time | 2 min | Engineering policy for returning an overshoot toward 58 °C, not fitted to a cooling experiment. |
 | Heat target / projection margin / stop | 58 / 0.01 / 65 °C | Fixed engineering policy; 57.99 °C is the target minus numerical headroom, not a separately measured boundary. |
 | Plating lower cut | −15 °C | Lower charging temperature stated in the cell specification, adopted as a cut. |
@@ -58,7 +57,7 @@ The onset axes and C-rates below are engineering judgements for this pack's cold
 
 The replay processes all 37 sessions in 42 thermal blocks, preserving the measured current-squared integral through interval RMS current. It starts from recorded pack/inlet temperatures and outside air, uses the fan-on coolant projection, and never integrates across a missing interval or service restart. Supplied initial temperatures reset the model; an adjacent restart without fresh initial temperatures carries the previous prediction while restarting the coolant projection. Across the 34 continuous visits, hottest end-temperature mean absolute error is **1.440 °C**, checked against a **1.5 °C** maximum. The three discontinuous visits are replayed by block but excluded from that whole-visit endpoint aggregate because their missing current cannot be reconstructed. This is regression validation on the recorded collection, not an independent holdout estimate.
 
-The model follows extremal tab-board thermistor readings, not measured cell-core temperatures or whole-pack calorimetry. Readings are whole degrees, the coldest-rise ratio is approximate, and retained internal heat is not separately identified. No recorded charge reaches above 55 °C: the 58 °C target and 65 °C stop are extrapolations, not validated high-temperature observations. The fan-off conductance remains a judgement because the recorded off-fan charging coverage is small. A good final temperature can conceal a poor interior trajectory. These assumptions belong alongside any subsequent refit.
+The model follows extremal tab-board thermistor readings, not measured cell-core temperatures or whole-pack calorimetry. Readings are whole degrees, and retained internal heat is not separately identified. No recorded charge reaches above 55 °C: the 58 °C target and 65 °C stop are extrapolations, not validated high-temperature observations. The fan-off conductance remains a judgement because the recorded off-fan charging coverage is small. A good final temperature can conceal a poor interior trajectory. These assumptions belong alongside any subsequent refit.
 
 With whole-degree readings, the two-minute recovery is usually a cut: at 59 °C the heat limit is 0 A unless inlet coolant is below about 13.7 °C (at 60 °C it would need below about −30.5 °C). Cooling must exceed `(T − 58)/2` °C/min before any heating current is allowed, so ordinary warm inlet readings cannot provide the requested recovery rate.
 

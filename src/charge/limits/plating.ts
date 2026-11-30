@@ -9,9 +9,7 @@ export function platingLimitAmperes(coldestCelsius: number, stateOfChargePercent
   if (coldestCelsius < MINIMUM_CHARGE_CELSIUS) {
     return 0;
   }
-  const onsetByCharge = ONSET_C_RATE.map(row =>
-    interpolateTable(TEMPERATURES, row, Math.max(MINIMUM_TABLE_CELSIUS, coldestCelsius))
-  );
+  const onsetByCharge = ONSET_C_RATE.map(row => interpolateTable(TEMPERATURES, row, coldestCelsius));
   const onset = interpolateTable(STATE_OF_CHARGE, onsetByCharge, stateOfChargePercent);
   const coldDivisor =
     coldestCelsius >= MINIMUM_TABLE_CELSIUS
