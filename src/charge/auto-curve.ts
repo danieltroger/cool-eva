@@ -4,6 +4,9 @@ import { blindStepAmps, clampedStep, confidentHeadroomKelvin } from "./step.ts";
 import { sessionAheadMinutes, type SocSample } from "./soc.ts";
 import { CHARGE_MANAGER_STATE_DC } from "../fan/curve.ts";
 
+/** How often the charge control re-decides; fuse projections cover the same period. */
+export const AUTO_TICK_MS = 60_000;
+
 // What current to command during a DC fast charge, so the pack does not reach the cliff. Pure —
 // readings in, a decision out, no I/O and no clock read. The half that touches the world is
 // ./auto.ts, the same split as src/fan/curve.ts and src/fan/auto.ts.

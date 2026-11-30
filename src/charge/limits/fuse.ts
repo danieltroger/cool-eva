@@ -4,7 +4,7 @@ export function fuseLimitAmperes(input: FuseLimitInput): number {
 }
 
 function modeledFuseLimitAmperes(input: FuseLimitInput): number {
-  if (!isUsableHistory(input.history)) {
+  if (!isUsableHistory(input.history) || !isNonnegativeFinite(input.lookAheadSeconds) || input.lookAheadSeconds === 0) {
     return 0;
   }
   const continuousAmperes = fuseContinuousAmperes(input.temperature);
@@ -20,19 +20,19 @@ function modeledFuseLimitAmperes(input: FuseLimitInput): number {
   }
   // A warmer ambient can lower the budget below retained heat; recover without a one-tick cut.
   const peakHeatBudget = Math.min(meltingGuard, Math.max(heatBudget, presentHeat));
-  const retainedHeat = heatAfterSeconds(input.history, 0, PEAK_HORIZON_SECONDS);
-  const response = coldHeatGain(PEAK_HORIZON_SECONDS);
+  const retainedHeat = heatAfterSeconds(input.history, 0, input.lookAheadSeconds);
+  const response = coldHeatGain(input.lookAheadSeconds);
   if (retainedHeat >= heatBudget) {
     return 0;
   }
   let allowedAmperes = RATED_AMPERES * ((heatBudget - retainedHeat) / response) ** (1 / POWER_EXPONENT);
   // Unequal thermal modes can peak before the end of the proposed interval.
-  if (peakElementHeat(input.history, allowedAmperes, PEAK_HORIZON_SECONDS) > peakHeatBudget * (1 + 1e-12)) {
+  if (peakElementHeat(input.history, allowedAmperes, input.lookAheadSeconds) > peakHeatBudget * (1 + 1e-12)) {
     let refusedAmperes = allowedAmperes;
     allowedAmperes = 0;
     for (let iteration = 0; iteration < 45; iteration += 1) {
       const candidateAmperes = (allowedAmperes + refusedAmperes) / 2;
-      if (peakElementHeat(input.history, candidateAmperes, PEAK_HORIZON_SECONDS) <= peakHeatBudget) {
+      if (peakElementHeat(input.history, candidateAmperes, input.lookAheadSeconds) <= peakHeatBudget) {
         allowedAmperes = candidateAmperes;
       } else {
         refusedAmperes = candidateAmperes;
@@ -187,7 +187,6 @@ function isUsableTemperature(value: number | null): boolean {
 
 const MINIMUM_ALLOWANCE_AMPERES = 75;
 const MARGIN_FRACTION = 0.15;
-const PEAK_HORIZON_SECONDS = 300;
 const RATED_AMPERES = 100;
 const POWER_EXPONENT = 2.3;
 const TIME_CONSTANTS_SECONDS = [12.982276654336903, 204.6826882694955, 1972.4782200440243] as const;
@@ -205,4 +204,5 @@ export type FuseTemperature = {
 export type FuseLimitInput = {
   history: FuseHistory;
   temperature: FuseTemperature;
+  lookAheadSeconds: number;
 };

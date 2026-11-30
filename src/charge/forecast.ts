@@ -49,6 +49,7 @@ export function* forecastCharge(
         amps: fuseLimitAmperes({
           history,
           temperature: { hottestPackCelsius: hottest, outsideCelsius: settings.outsideCelsius },
+          lookAheadSeconds: settings.lookAheadSeconds,
         }),
       },
       { id: "bikeCeiling", amps: settings.bikeCeilingAmps },
@@ -109,6 +110,7 @@ export function forecastMinutesToTarget(
 }
 
 export type ForecastInput = {
+  lookAheadSeconds: number;
   socPercent: number;
   hottestCelsius: number;
   coldestCelsius: number;

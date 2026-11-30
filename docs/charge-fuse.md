@@ -10,12 +10,14 @@ For stationary charging, the assumed local air is the higher of the true hottest
 
 The temperature factor is `Kt = 1 − 0.005 × (T − 20)`, capped at 1 below 20 °C, with the raw allowance zero above 100 °C.
 
-The raw model proposes current for another 300 seconds, checking both the interval endpoint and interior heat peaks. A warming air estimate can move its target below retained heat: the recovery branch withdraws the peak without a one-tick cut. A separate melting guard remains in the raw calculation. The owner's floor takes precedence over all of these reductions; the public allowance is 75 A when both temperature readings are missing, either reading is unusable, or retained heat is unusable, while one missing temperature reading leaves the model using the other usable reading.
+The raw model takes `lookAheadSeconds` from one control decision period, `AUTO_TICK_MS / 1000`, currently 60 seconds. The live limit and forecast use the same period; the fuse module has no default. It checks both the interval endpoint and interior heat peaks. A warming air estimate can move its target below retained heat: the recovery branch withdraws the peak without a one-tick cut. A separate melting guard remains in the raw calculation. The owner's floor takes precedence over all of these reductions; the public allowance is 75 A when both temperature readings are missing, either reading is unusable, or retained heat is unusable, while one missing temperature reading leaves the model using the other usable reading.
 
-| Assumed fuse air | Fresh five-minute allowance | Continuous model before the floor |
-| ---------------- | --------------------------: | --------------------------------: |
-| 20 °C            |                 about 107 A |                              85 A |
-| 45 °C            |                  about 94 A |                        about 74 A |
+The control recalculates the fuse allowance every decision period, including while another input's fault prevents a current increase, so a falling fuse allowance can still reduce current. The look-ahead assumes another decision after that period. With a 100 A ceiling and fixed air at 45 °C, a request held for five minutes instead can reach about 27% above the operating budget and about 73% of the melting guard. A longer held request spends more of the reserve; it does not change the owner's floor.
+
+| Assumed fuse air | Fresh one-period allowance | Continuous model before the floor |
+| ---------------- | -------------------------: | --------------------------------: |
+| 20 °C            |                about 132 A |                              85 A |
+| 45 °C            |                about 115 A |                        about 74 A |
 
 In this model, sustained 75 A corresponds to relative heat about 0.34, below the melting guard of about 0.48 at 58 °C. This distinguishes the operating reserve from melting; it does not establish repeated-cycle life. No fatigue factor is added to the allowance.
 

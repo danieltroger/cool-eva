@@ -9,12 +9,13 @@ import { coolantInletFromHeatSink } from "../src/charge/limits/pack-model.ts";
 import { emptyFuseHistory } from "../src/charge/limits/fuse.ts";
 import { TAPER_KNEE_SOC } from "../src/charge/soc.ts";
 import { CLAMP_FLOOR_C, LIMP_MODE_TEMP_C } from "../src/can/decode-bms.ts";
+import { AUTO_TICK_MS } from "../src/charge/auto-curve.ts";
 
 function checkChargeForecast(): void {
   // These references assume delivery of the requested current; a cold pack's
   // voltage taper can bind below the knee and make the forecast optimistic.
   for (const [name, hottest, coldest, outside, expected, tolerance, bindingIds] of [
-    ["mild", 30, 28, 20, 32.8, 1, ["plating", "fuse", "plating", "heat"]],
+    ["mild", 30, 28, 20, 32.5, 1, ["plating", "bikeCeiling", "fuse", "plating", "heat"]],
     ["hot", 45, 42, 32, 41.1, 0.2, ["heat"]],
     ["cold", 17, 15, 10, 36.4, 1, ["plating"]],
   ] as const) {
@@ -54,9 +55,9 @@ function checkChargeForecast(): void {
   }
   const mild = startAt(30, 28, 20);
   for (const [input, expected, bindingId] of [
-    [{ ...mild, bikeCeilingAmps: 80 }, 34.196, "bikeCeiling"],
+    [{ ...mild, bikeCeilingAmps: 80 }, 34.139, "bikeCeiling"],
     [{ ...mild, riderCeilingAmps: 60 }, 44.8, "riderCeiling"],
-    [{ ...startAt(36, 33, 25), socPercent: 20, coolantInletCelsius: 34 }, 28.2, "fuse"],
+    [{ ...startAt(36, 33, 25), socPercent: 20, coolantInletCelsius: 34 }, 27.851, "bikeCeiling"],
     [startAt(17, 15, 10), 36.396, "plating"],
     [{ ...startAt(17, 15, 10), reportedTemperatureClamp: null }, 42.217, "plating"],
   ] as const) {
@@ -89,6 +90,7 @@ function bindingSequence(samples: readonly ForecastSample[]): ForecastSample["li
 
 function startAt(hottestCelsius: number, coldestCelsius: number, ambientCelsius: number): ForecastInput {
   return {
+    lookAheadSeconds: AUTO_TICK_MS / 1000,
     socPercent: 10,
     hottestCelsius,
     coldestCelsius,

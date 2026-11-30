@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AUTO_TICK_MS } from "../src/charge/auto-curve.ts";
 import {
   appendFuseSample,
   emptyFuseHistory,
@@ -7,6 +8,7 @@ import {
   nominalColdMeltingAmperes,
   seededFuseHistory,
   type FuseTemperature,
+  type FuseLimitInput,
 } from "../src/charge/limits/fuse.ts";
 
 // Digitized nominal 100FE long-time curve, Eaton Technical Data 720024, page 8.
@@ -64,38 +66,46 @@ assert.deepEqual(
   "Continuous model values precede the owner's floor."
 );
 assert.deepEqual(
-  temperatures.map(temperature => Math.round(fuseLimitAmperes({ history: emptyFuseHistory(), temperature }))),
-  [107, 94],
-  "A fresh fuse retains its calibrated five-minute peaks."
+  temperatures.map(temperature => Math.round(controlFuseLimit({ history: emptyFuseHistory(), temperature }))),
+  [132, 115],
+  "A fresh fuse retains its calibrated decision-period peaks."
+);
+const fresh = { history: emptyFuseHistory(), temperature: temperatures[0] };
+assert.ok(
+  controlFuseLimit(fresh) > fuseLimitAmperes({ ...fresh, lookAheadSeconds: (2 * AUTO_TICK_MS) / 1000 }),
+  "A longer look-ahead allows less current from a rested fuse."
 );
 const missing: FuseTemperature = { hottestPackCelsius: null, outsideCelsius: null };
-const hot: FuseTemperature = { hottestPackCelsius: 100, outsideCelsius: 25.7 };
+const hot: FuseTemperature = { hottestPackCelsius: 101, outsideCelsius: 25.7 };
 const spent = appendFuseSample(emptyFuseHistory(), { amperes: 150, seconds: 3600 });
 assert.deepEqual(
   [
-    fuseLimitAmperes({ history: emptyFuseHistory(), temperature: missing }),
-    fuseLimitAmperes({ history: emptyFuseHistory(), temperature: hot }),
-    fuseLimitAmperes({ history: spent, temperature: temperatures[0] }),
+    controlFuseLimit({ history: emptyFuseHistory(), temperature: missing }),
+    controlFuseLimit({ history: emptyFuseHistory(), temperature: hot }),
+    controlFuseLimit({ history: spent, temperature: temperatures[0] }),
   ],
   [75, 75, 75],
   "The owner's 75 A floor includes missing temperature, derating and retained heat."
 );
 const unusableValues = [NaN, Infinity, -Infinity, -51, 151, 200, Number.MAX_VALUE];
 const unusableAllowances = unusableValues.flatMap(value => [
-  fuseLimitAmperes({ history: emptyFuseHistory(), temperature: { ...temperatures[0], hottestPackCelsius: value } }),
-  fuseLimitAmperes({ history: emptyFuseHistory(), temperature: { ...temperatures[0], outsideCelsius: value } }),
+  controlFuseLimit({ history: emptyFuseHistory(), temperature: { ...temperatures[0], hottestPackCelsius: value } }),
+  controlFuseLimit({ history: emptyFuseHistory(), temperature: { ...temperatures[0], outsideCelsius: value } }),
 ]);
 for (const value of [NaN, Infinity, -Infinity, -1]) {
-  unusableAllowances.push(fuseLimitAmperes({ history: { elementHeat: [value, 0, 0] }, temperature: temperatures[0] }));
+  unusableAllowances.push(controlFuseLimit({ history: { elementHeat: [value, 0, 0] }, temperature: temperatures[0] }));
   for (const sample of [
     { amperes: value, seconds: 10 },
     { amperes: 85, seconds: value },
   ]) {
     const history = appendFuseSample(seededFuseHistory(temperatures[0]), sample);
     const resumed = appendFuseSample(history, { amperes: 85, seconds: 10 });
-    unusableAllowances.push(fuseLimitAmperes({ history: resumed, temperature: temperatures[0] }));
+    unusableAllowances.push(controlFuseLimit({ history: resumed, temperature: temperatures[0] }));
   }
 }
+unusableAllowances.push(
+  ...[NaN, Infinity, -Infinity, -1, 0].map(lookAheadSeconds => fuseLimitAmperes({ ...fresh, lookAheadSeconds }))
+);
 assert.deepEqual(
   unusableAllowances,
   unusableAllowances.map(() => 75),
@@ -104,7 +114,7 @@ assert.deepEqual(
 assert.deepEqual(
   [missing, { ...missing, hottestPackCelsius: NaN }, temperatureAt(101)].map(
     temperature =>
-      Math.round(fuseLimitAmperes({ history: seededFuseHistory(temperature), temperature: temperatures[0] }) * 10) / 10
+      Math.round(controlFuseLimit({ history: seededFuseHistory(temperature), temperature: temperatures[0] }) * 10) / 10
   ),
   [85, 85, 85],
   "Without a usable temperature, restarting retains the 20 °C continuous-load seed."
@@ -118,13 +128,17 @@ assert.deepEqual(
   [
     { history: pausedHistory, temperature: temperatureAt(25) },
     { history: emptyFuseHistory(), temperature: temperatureAt(0) },
-    { history: seededFuseHistory(temperatures[0]), temperature: temperatureAt(30) },
-  ].map(input => Math.round(fuseLimitAmperes(input) * 10) / 10),
-  [91.3, 107.2, 77.6],
+    { history: seededFuseHistory(temperatures[0]), temperature: temperatureAt(25) },
+  ].map(input => Math.round(controlFuseLimit(input) * 10) / 10),
+  [100.4, 131.8, 79.0],
   "Retained heat, pause cooling, recovery and capped cold-weather credit stay calibrated."
 );
 console.log("✓ 100FE curve fit, allowances, retained heat, restart seed and the 75 A floor");
 
 function temperatureAt(celsius: number): FuseTemperature {
   return { hottestPackCelsius: celsius, outsideCelsius: celsius + 5.7 };
+}
+
+function controlFuseLimit(input: Omit<FuseLimitInput, "lookAheadSeconds">): number {
+  return fuseLimitAmperes({ ...input, lookAheadSeconds: AUTO_TICK_MS / 1000 });
 }

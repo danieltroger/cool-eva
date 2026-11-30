@@ -4,6 +4,7 @@ import { isPackTemperaturePlausible } from "../fan/curve.ts";
 import { RATE_WINDOW_MS, type TemperatureSample } from "./rate.ts";
 import { isSocPlausible, SOC_WINDOW_MS, type SocSample } from "./soc.ts";
 import {
+  AUTO_TICK_MS,
   CHARGE_AUTO_REASON,
   CHARGE_MANAGER_STATE_DC,
   type ChargeAutoDecision,
@@ -19,8 +20,7 @@ import { chargeForecastInput, type ChargeTick } from "./view.ts";
 // All commands use the existing charge-current write gates and audit path.
 // Applicability, per-charge memory and echo constraints: docs/charge-auto.md.
 
-/** How often the rule is re-evaluated. */
-export const AUTO_TICK_MS = 60_000;
+export { AUTO_TICK_MS } from "./auto-curve.ts";
 
 /** Which mode the controller is in, as `charge_auto_mode` carries it. */
 export const CHARGE_AUTO_MODE_CODE = { off: 0, automatic: 1 } as const;

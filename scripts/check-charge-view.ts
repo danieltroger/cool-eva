@@ -35,6 +35,11 @@ async function checkChargeView(): Promise<void> {
     });
     await feed({ dc_charge_limit_selected_a: 80 });
     const initial = await forecastReady(view);
+    assert.equal(
+      automatic.lastTick()!.forecastInput!.lookAheadSeconds,
+      AUTO_TICK_MS / 1000,
+      "view forecast uses the control decision period"
+    );
     assert.equal(initial.limits.length, 10, "every limit has its own row");
     assert.equal(initial.bindingId, "heat");
     assert.equal(initial.requestAmps, automatic.state().commandedAmps, "wire request is the command actually in force");
