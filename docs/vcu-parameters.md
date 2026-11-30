@@ -309,7 +309,7 @@ The failure this prevents is documented rather than imagined: Energica's own opt
 
 `rebuildBitPlan` is the verifier's counterpart: a finished plan carries the new WORD, not the bit and the boolean that produced it, so it works backwards — finds which mask changed, refuses unless exactly one allowlisted bit accounts for it, then rebuilds through the normal path. A plan whose word differs from its predecessor in the PSU-type field, or in two bits at once, has no bit that explains it and is refused.
 
-The registered verifier re-runs the SAME entry point a legitimate caller would have used, so the range check and the bit-mask check are re-applied and not merely the encoding: going straight to `buildPlan` would accept an in-width but out-of-range value — 127 into a parameter bounded at 80 encodes perfectly well as one signed byte. It then compares byte for byte, because the value could match while the bytes did not if a plan were assembled with a hand-written record, and it is the BYTES that reach the bus.
+The registered verifier re-runs the SAME entry point a legitimate caller would have used, so the range check and the bit-mask check are re-applied and not merely the encoding: going straight to `buildPlan` would accept an in-width but out-of-range value — 127 into a parameter bounded at 100 encodes perfectly well as one signed byte. It then compares byte for byte, because the value could match while the bytes did not if a plan were assembled with a hand-written record, and it is the BYTES that reach the bus.
 
 `encodeRecord` returns null rather than truncating. A truncated write is the worst failure that module could produce: it would be accepted by the micro, read back as whatever the low bytes happened to say, and leave a calibration cell holding a number nobody chose.
 
@@ -317,21 +317,21 @@ The registered verifier re-runs the SAME entry point a legitimate caller would h
 
 `verify` is kept OUT of `warnings` on purpose, and it is not a filing tidy-up: the two are read at different moments. `warnings` is the argument against pressing the button and is worth having in front of you first; `verify` is the first thing you want once you have pressed it, and standing in a garage that is a different screen. `public/views/vcu-write.js` shows it after the write for exactly that reason. It is null where nothing outside the read-back can confirm the change — which is itself worth saying rather than inventing a check.
 
-### 258 `MAX_DC_CHG_CURRENT` — bounded 0…80 A
+### 258 `MAX_DC_CHG_CURRENT` — bounded 0…100 A
 
-BYTE S per `params.ecf`, and Energica's own option data gives `mask=0x7F` — bit 7 is reserved, so the value field is 0…127 whatever the sign column says. **A bound of 80 is inside that mask; anything that pushed a written value past 127 would set the reserved bit, and a dealer's write would come back as a dead sensor.** 80 is `0x50`, bit 7 clear, so the sign question does not arise at any value on this list.
+The value field is 0…127; bit 7 is reserved. 100 is `0x64`, with bit 7 clear.
 
 The unit is literal amperes: Energica's definition writes the integer 75 with no scaling, and 75 appears verbatim as `0x4B` in three independent broadcast fields — `0x620` b0, `0x625` b2 and `0x121` b4.
 
-The ceiling is 80 because Energica shipped exactly that: OP0002/OP0003/OP0004 are "Fast Charge 60 / 75 / 80 Amps", all three writing THIS parameter and nothing else. That is the evidence the owner remembered, and it holds up in two definition versions. It is worth noting how unusual that is in the option data — `OP0100 Charge Limit 4300` moves four parameters together — so "only this byte" is a positive finding rather than an absence of evidence.
+Energica’s factory options reach 80 A: OP0002/OP0003/OP0004 are "Fast Charge 60 / 75 / 80 Amps", all three writing THIS parameter and nothing else. That is the evidence the owner remembered, and it holds up in two definition versions. It is worth noting how unusual that is in the option data — `OP0100 Charge Limit 4300` moves four parameters together — so "only this byte" is a positive finding rather than an absence of evidence.
 
-The floor is 0: turning DC charging DOWN is the safe direction, and is the obvious thing to want if a charger or the pack is unhappy. Nothing above 80, because past it there is no factory variant to point at and the next thing in the chain is the pack.
+The editor now allows 0…100 A. Above 80 A, the integrated [fuse control](charge-fuse.md) keeps the current within the fuse model; switching charge control off for a charge or stopping cool-eva removes that limit. A stock controller still clamps at 80 A.
 
-What the owner is told before pressing the button (the `warnings` array, which stays in the code):
+Authored warning text (the `warnings` array):
 
-- ⚠️ It will probably do nothing. Across eight logged DC sessions the ceiling is the STATION, not the bike: station identity explains 84 % of the variance, the highest ever delivered is 73.2 A, and no station has offered even the 75 A already permitted.
-- ⚠️ 80 A is 1.25C for this pack. The cell datasheet allows 1.10C = 70.4 A, and only between 25 and 35 °C — and the VCU is shown 28 °C while the pack is really at 44-54 °C, so 91 % of DC charging time above 30 A is already over the cell's fast-charge ceiling. This raises the ceiling on an exposure that is already there.
-- A dealer visit reverts it. Parameter values are restored from Energica's server, keyed by VIN.
+- ⚠️ Above 80 A, only cool-eva's fuse limit keeps current within the fuse model. Switching charge control off removes that limit too. A stock controller caps charging at 80 A.
+
+**Rollback:** set `MAX_DC_CHG_CURRENT` back to **80 A before rolling the Pi back to a version without the integrated fuse limit**.
 
 Free verification, no charger needed: `0x625` b2 is the configured max DC current and is broadcast on a merely-awake bike. It should read the value you wrote (`0x50` for 80 A, `0x4B` for 75). If it does not, the write did not take.
 
@@ -1421,7 +1421,7 @@ What the five below still have is **research** — measured bounds and a warning
 
 | parameter | reads | may be set to | why it is on the list |
 | --- | --- | --- | --- |
-| `MAX_DC_CHG_CURRENT` (258) | 75 A | 0…80 | Energica's own 60/75/80 A options write **this byte and nothing else**, so 80 is a value the factory shipped. |
+| `MAX_DC_CHG_CURRENT` (258) | 75 A | 0…100 | Above 80 A, the integrated fuse control limits current within the fuse model. A stock controller clamps at 80 A. |
 | `FCHG_CURRENT_GAIN` (259) | 225 | 0…512 | ⚠️ Meaning genuinely unknown — see below. |
 | `TORQUE_LIMIT` (48) | 230.0 Nm | 0…276.0 Nm | 0.1 Nm per count. The ceiling is +20 %, this repo's policy, not a measured limit. |
 | `REGEN_TORQUE_LIMIT` (49) | 60.0 Nm | 0…90.0 Nm | Likely clipping against `REGEN_CURRENT_LIMIT` (120 A) anyway. |

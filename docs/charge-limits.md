@@ -59,6 +59,8 @@ The replay processes all 37 sessions in 42 thermal blocks, preserving the measur
 
 The model follows extremal tab-board thermistor readings, not measured cell-core temperatures or whole-pack calorimetry. Readings are whole degrees, and retained internal heat is not separately identified. No recorded charge reaches above 55 °C: the 58 °C target and 65 °C stop are extrapolations, not validated high-temperature observations. The fan-off conductance remains a judgement because the recorded off-fan charging coverage is small. A good final temperature can conceal a poor interior trajectory. These assumptions belong alongside any subsequent refit.
 
+The cell datasheet specifies a fast-charge ceiling of 1.10C (70.4 A for this 64 Ah pack), only between 25 and 35 °C. The ride log measured 91% of DC charging time above 30 A outside those fast-charge conditions.
+
 With whole-degree readings, the two-minute recovery is usually a cut: at 59 °C the heat limit is 0 A unless inlet coolant is below about 13.7 °C (at 60 °C it would need below about −30.5 °C). Cooling must exceed `(T − 58)/2` °C/min before any heating current is allowed, so ordinary warm inlet readings cannot provide the requested recovery rate.
 
 With inlet held fixed, a hotter pack can receive **more** heat allowance because the inferred radiator sink becomes colder. Past the target, with fan on and inlet at 40 °C, pack readings 55/56/57/58 °C give 42.89/43.35/43.81/44.26 A. A whole-degree pack step while the inlet has not changed can therefore raise the allowance; the coupled-inlet monotonicity check is not a guarantee against that model behaviour.

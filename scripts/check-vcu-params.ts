@@ -928,7 +928,7 @@ expect(
 // ⚠️ The generated write targets' bounds come from the same width table, and they are
 // asserted as LITERALS rather than as `2 ** (recordLengthFor(type) * 8)`: a budget
 // derived from the thing under test cannot fail. Curated targets are excluded because
-// their ranges are policy (258 is bounded 0…80 A), not the datatype's.
+// their ranges are policy (258 is bounded 0…100 A), not the datatype's.
 //
 // ⚠️ WHAT THIS DOES NOT REACH, so nobody reads it as more than it is: five of the eight
 // rows below are exercised (BYTE S, BYTE U, BOOL U, WORD S, WORD U). `BOOL S` is not,
@@ -1904,7 +1904,8 @@ for (const [name, value, allowed] of [
   ["MAX_DC_CHG_CURRENT", 80, true], // the factory's own 80 A option
   ["MAX_DC_CHG_CURRENT", 75, true],
   ["MAX_DC_CHG_CURRENT", 0, true],
-  ["MAX_DC_CHG_CURRENT", 81, false], // one past the highest value Energica ever shipped
+  ["MAX_DC_CHG_CURRENT", 100, true],
+  ["MAX_DC_CHG_CURRENT", 101, false],
   ["MAX_DC_CHG_CURRENT", 127, false], // the datatype's own ceiling is NOT the policy's
   ["MAX_DC_CHG_CURRENT", -1, false],
   ["FCHG_CURRENT_GAIN", 225, true],
