@@ -15,7 +15,9 @@ export function* forecastCharge(
   stepMinutes: 0.1 | 0.5 = 0.5
 ): Generator<ForecastSample, void, undefined> {
   const settings = { ...input };
+  const clamp = settings.reportedTemperatureClamp && { ...settings.reportedTemperatureClamp };
   const endSoc = Math.min(TAPER_KNEE_SOC, settings.bikeSocLimitPercent || TAPER_KNEE_SOC);
+  const maximumSteps = FORECAST_HORIZON_MINUTES / stepMinutes;
   const start = {
     hottestCelsius: settings.hottestCelsius,
     coolantInletCelsius: settings.coolantInletCelsius,
@@ -27,9 +29,9 @@ export function* forecastCharge(
   let hottest = settings.hottestCelsius;
   let coldest = Math.min(settings.coldestCelsius, hottest);
   let minutes = 0;
-  while (soc <= endSoc) {
+  for (let step = 0; step <= maximumSteps && soc <= endSoc; step += 1) {
     const coolant = coolantInletAtMinutes(start, hottest, minutes, true);
-    const clampCelsius = settings.reportedTemperatureClampCelsius ?? Infinity;
+    const clampCelsius = clamp && hottest < clamp.releaseCelsius ? clamp.ceilingCelsius : Infinity;
     const limits: LimitValue[] = [
       { id: "plating", amps: platingLimitAmperes(coldest, soc) },
       {
@@ -62,7 +64,7 @@ export function* forecastCharge(
     }
     const { amps, bindingId } = composeLimits(limits);
     yield { soc, amps, limitId: bindingId };
-    if (soc === endSoc || amps <= 0) {
+    if (soc === endSoc || amps <= 0 || step === maximumSteps) {
       return;
     }
     const nextSoc = Math.min(endSoc, soc + (amps * stepMinutes * 100) / (60 * PACK_CAPACITY_AMPERE_HOURS));
@@ -106,7 +108,7 @@ export type ForecastInput = {
   coldestCelsius: number;
   coolantInletCelsius: number;
   outsideCelsius: number;
-  reportedTemperatureClampCelsius: number | null;
+  reportedTemperatureClamp: { ceilingCelsius: number; releaseCelsius: number } | null;
   targetSocPercent: number;
   bikeSocLimitPercent: number;
   bikeCeilingAmps: number;
@@ -117,3 +119,4 @@ export type ForecastSample = { soc: number; amps: number; limitId: ChargeLimitId
 
 const COLDEST_RISE_RATIO = 0.39 / 0.55;
 const STOPPED_OUTSIDE_OFFSET_CELSIUS = 5.7;
+const FORECAST_HORIZON_MINUTES = 240;
