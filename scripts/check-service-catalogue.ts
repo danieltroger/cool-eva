@@ -49,7 +49,7 @@ async function checkServiceCatalogue() {
       readOnly.map(parameter => parameter.index),
       [11, 12, 13, 14, 16, 22, 23, 24, 25]
     );
-    assert.equal(catalogue.parameters.find(parameter => parameter.name === "MAX_DC_CHG_CURRENT")?.maximum, 80);
+    assert.equal(catalogue.parameters.find(parameter => parameter.name === "MAX_DC_CHG_CURRENT")?.maximum, 100);
     const torque = catalogue.parameters.find(parameter => parameter.name === "TORQUE_LIMIT");
     assert.ok(torque);
     assert.equal(torque.unit, "Nm");

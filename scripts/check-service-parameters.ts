@@ -76,7 +76,7 @@ async function checkServiceParameters() {
       /Cannot match/
     );
     assert.throws(
-      () => parseParameterBackup("id_hex,name,value\n0x102,MAX_DC_CHG_CURRENT,81", catalogue.parameters),
+      () => parseParameterBackup("id_hex,name,value\n0x102,MAX_DC_CHG_CURRENT,101", catalogue.parameters),
       /allowed range/
     );
     assert.throws(

@@ -96,21 +96,17 @@ export const CURATED_WRITE_TARGETS: WriteTarget[] = [
     // BYTE S per params.ecf, but Energica's own option data gives `mask=0x7F` — bit 7 is
     // RESERVED, so the value field is 0…127 whatever the sign column says. ⚠️ That is the
     // constraint on the ceiling below: a bound past 127 would be writing into the reserved
-    // bit, which is not a larger current. 80 is 0x50, bit 7 clear, so the sign question
+    // bit, which is not a larger current. 100 is 0x64, bit 7 clear, so the sign question
     // does not arise at any value on this list. The unit is literal amperes, unscaled.
     //
-    // 80 because Energica shipped exactly that — its "Fast Charge 60 / 75 / 80 Amps"
-    // options all write THIS parameter and nothing else — and 0 because turning DC
-    // charging down is the safe direction. The evidence for both, and the three
-    // independent 0x4B cross-checks on the broadcast side: docs/vcu-parameters.md §5.
-    control: { kind: "number", min: 0, max: 80 },
+    // The 100 A bound relies on the integrated fuse control; rollback requires restoring
+    // 80 A first. The model and parameter constraints are in docs/vcu-parameters.md §5.
+    control: { kind: "number", min: 0, max: 100 },
     unit: raw => `${raw} A`,
     purpose:
       "The DC fast-charge current this bike advertises to a charger, in amperes. Reads 75. Energica's own 60/75/80 A options write this parameter and nothing else, so 80 is a value the factory shipped.",
     warnings: [
-      "⚠️ It will probably do nothing. Across eight logged DC sessions the ceiling is the STATION, not the bike: station identity explains 84 % of the variance, the highest ever delivered is 73.2 A, and no station has offered even the 75 A already permitted.",
-      "⚠️ 80 A is 1.25C for this pack. The cell datasheet allows 1.10C = 70.4 A, and only between 25 and 35 °C — and the VCU is shown 28 °C while the pack is really at 44-54 °C, so 91 % of DC charging time above 30 A is already over the cell's fast-charge ceiling. This raises the ceiling on an exposure that is already there.",
-      "A dealer visit reverts it. Parameter values are restored from Energica's server, keyed by VIN.",
+      "⚠️ Above 80 A, only cool-eva's fuse limit keeps current within the fuse model. Switching charge control off removes that limit too. A stock controller caps charging at 80 A.",
     ],
     verify:
       "Free check, no charger needed: 0x625 b2 is the configured max DC current and is broadcast on a merely-awake bike. It should now read the value you wrote (0x50 for 80 A, 0x4B for 75). If it does not, the write did not take.",
