@@ -67,7 +67,13 @@ export function* forecastCharge(
     if (soc === endSoc || amps <= 0 || step === maximumSteps) {
       return;
     }
-    const nextSoc = Math.min(endSoc, soc + (amps * stepMinutes * 100) / (60 * PACK_CAPACITY_AMPERE_HOURS));
+    // The heat policy changes at the target; holding the approach current past
+    // that point can spuriously release the temperature clamp.
+    const nextSoc = Math.min(
+      endSoc,
+      soc < settings.targetSocPercent ? settings.targetSocPercent : endSoc,
+      soc + (amps * stepMinutes * 100) / (60 * PACK_CAPACITY_AMPERE_HOURS)
+    );
     const durationMinutes = ((nextSoc - soc) * 60 * PACK_CAPACITY_AMPERE_HOURS) / (100 * amps);
     const rise = temperatureDerivativeCelsiusPerMinute(amps, hottest, coolant) * durationMinutes;
     hottest += rise;
