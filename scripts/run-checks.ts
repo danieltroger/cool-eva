@@ -784,6 +784,10 @@ const CHECKS: SelfCheck[] = [
       "the 120 infokey fields and 155 per-fault shortlists against dtc-table.ts, the 0x17 request encoding and its read-only guard, extended-addressed ISO-TP reassembly and the freeze-frame layout against CONSTRUCTED transfers (no 0x17 payload has ever been captured), plus the refused, wrong-component, gapped, short, oversized, truncated, surplus and foreign replies they must reject — and that every rejection still carries the bytes that caused it",
   },
   {
+    script: "scripts/check-fuse-limit.ts",
+    covers: "100FE published curve fit, pinned continuous/fresh allowances and the owner’s 75 A floor",
+  },
+  {
     script: "scripts/check-gps-clock.ts",
     covers:
       "the GPS clock gate against the four corrupt frames in rides.db and two real cold boots, replayed again ten years on to prove the rule has no expiry date, plus the recoverable cooldown, the week-rollover floor, the two's-complement altitude and the blended-fix guard",
