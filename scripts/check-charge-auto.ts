@@ -63,12 +63,9 @@ import { join } from "path";
 import { CHARGE_MANAGER_STATE_DC } from "../src/fan/curve.ts";
 import { defineSignals, latestValue, record } from "../src/can/signals.ts";
 import { SIGNALS } from "../src/can/registry.ts";
-import { AUTO_TICK_MS, startChargeAutomatic } from "../src/charge/auto.ts";
+import { startChargeAutomatic } from "../src/charge/auto.ts";
 import { createVcuWriteRunner } from "../src/vcu/write-runner.ts";
-import { mock } from "node:test";
 import assert from "node:assert/strict";
-import { ARCHIVE_SESSIONS } from "./charge-archive-sessions.ts";
-import { replayOpenLoop } from "./charge-auto-archive.ts";
 import { temperatureHold } from "../src/charge/limits/temperature-hold.ts";
 
 // The automatic DC charge-current controller, driven through the three real stops of 2026-09-07 and
@@ -747,7 +744,10 @@ const crossings = crossed.length;
   // The write runner appends an audit record per command, so it needs somewhere to put them.
   // Removed at the end of the section rather than left behind once per run.
   const auditDirectory = await mkdtemp(join(tmpdir(), "charge-auto-check-"));
-  const automatic = startChargeAutomatic({ commandChargeCurrent: async () => ({ succeeded: true, message: "" }) });
+  const automatic = startChargeAutomatic(
+    { commandChargeCurrent: async () => ({ succeeded: true, message: "" }) },
+    { customBmsConfigurationFlashed: true }
+  );
   const runner = createVcuWriteRunner({
     // Nothing here drives clear-dtcs, so the hold is granted and never used.
     holdPoller: () => Promise.resolve({ release: () => {} }),
@@ -1258,12 +1258,15 @@ function settleBatches(): Promise<void> {
 {
   defineSignals(SIGNALS);
   const commanded: number[] = [];
-  const automatic = startChargeAutomatic({
-    commandChargeCurrent: async amps => {
-      commanded.push(amps);
-      return { succeeded: true, message: "" };
+  const automatic = startChargeAutomatic(
+    {
+      commandChargeCurrent: async amps => {
+        commanded.push(amps);
+        return { succeeded: true, message: "" };
+      },
     },
-  });
+    { customBmsConfigurationFlashed: true }
+  );
   // ⚠️ §12 left `charge_manager_state` at DC and record() notifies only when a value MOVES, so a
   // DC written here would produce no batch and no edge. Off first, then on, and each transition
   // below is a real one.
@@ -1501,7 +1504,7 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
   );
 }
 
-// ── §22 the real runner and the standalone rule command the same archive ──
+// ── §22 the hold adapter keeps its own value and names its fault ──────────
 {
   const holdInput = { ...HEALTHY };
   const initialHold = temperatureHold({ ...holdInput, samples: [], commandedAmps: null }, null);
@@ -1517,114 +1520,6 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
   holdInput.packTemperatureC = null;
   const fault = temperatureHold(holdInput, 60);
   assert.deepEqual([fault.fault, fault.amps], ["batt_temp_hi", 60]);
-  let replayNowMs = 0;
-  let commands: { atMs: number; amps: number }[] = [];
-  let expectedCommandCount = 0;
-  let refuseNextCommand = false;
-  const archiveSignals = SIGNALS.map(definition =>
-    definition.key === "batt_temp_hi" || definition.key === "soc" ? { ...definition, deadband: -1 } : definition
-  );
-  Object.defineProperty(performance, "now", { configurable: true, value: () => replayNowMs });
-  mock.timers.enable({ apis: ["setInterval"] });
-  try {
-    record("soc", 0);
-    await Promise.resolve();
-    const automatic = startChargeAutomatic({
-      commandChargeCurrent: async amps => {
-        commands.push({ atMs: replayNowMs, amps });
-        const succeeded = !refuseNextCommand;
-        refuseNextCommand = false;
-        return { succeeded, message: succeeded ? "" : "synthetic refusal" };
-      },
-    });
-    try {
-      for (const session of ARCHIVE_SESSIONS) {
-        const sessionStartedAtMs = replayNowMs;
-        commands = [];
-        defineSignals(SIGNALS);
-        record("charge_manager_state", 0);
-        record("soc", 0);
-        record("fast_dc_target_a", 0);
-        await Promise.resolve();
-        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
-        record("fast_dc_limit_max_a", session.ceilingAmps);
-        await Promise.resolve();
-        const series = [
-          ["batt_temp_hi", session.temperature],
-          ["soc", session.soc],
-          ["fast_dc_target_a", session.requested],
-        ];
-        const events = series
-          .flatMap(([key, packed]) =>
-            (packed ? packed.split(" ") : []).map(entry => {
-              const [atMs, value] = entry.split(":").map(Number);
-              return { key, atMs, value };
-            })
-          )
-          .sort((left, right) => left.atMs - right.atMs);
-        let nextEvent = 0;
-        for (let tickAtMs = AUTO_TICK_MS; tickAtMs <= session.spanMs; tickAtMs += AUTO_TICK_MS) {
-          // These are already logged change events, including repeated values across resets.
-          defineSignals(archiveSignals);
-          while (nextEvent < events.length && events[nextEvent].atMs <= tickAtMs) {
-            const event = events[nextEvent++];
-            replayNowMs = sessionStartedAtMs + event.atMs;
-            record(event.key, event.value);
-            await Promise.resolve();
-          }
-          replayNowMs = sessionStartedAtMs + tickAtMs;
-          defineSignals(SIGNALS);
-          for (const key of [
-            "batt_temp_hi",
-            "soc",
-            "fast_dc_target_a",
-            "charge_manager_state",
-            "fast_dc_limit_max_a",
-          ]) {
-            const value = latestValue(key);
-            if (value !== null) {
-              record(key, value);
-            }
-          }
-          await Promise.resolve();
-          mock.timers.tick(AUTO_TICK_MS);
-          await Promise.resolve();
-        }
-        const expected = replayOpenLoop(session, AUTO_TICK_MS / 1000).commandsAt.map(({ atMs, amps }) => ({
-          atMs: sessionStartedAtMs + atMs,
-          amps,
-        }));
-        expectedCommandCount += expected.length;
-        if (JSON.stringify(commands) !== JSON.stringify(expected)) {
-          failures.push(
-            `§22 ${session.name}: runner ${JSON.stringify(commands)} differs from rule ${JSON.stringify(expected)}`
-          );
-        }
-      }
-      assert.ok(expectedCommandCount > 0, "expected archive commands must not be empty");
-      commands = [];
-      refuseNextCommand = true;
-      record("charge_manager_state", 0);
-      await Promise.resolve();
-      for (let tick = 0; tick < 3; tick += 1) {
-        replayNowMs += AUTO_TICK_MS;
-        record("batt_temp_hi", CLIFF_C);
-        record("fast_dc_limit_max_a", 75);
-        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
-        await Promise.resolve();
-        mock.timers.tick(AUTO_TICK_MS);
-        await Promise.resolve();
-      }
-      const attemptedAmps = commands.map(command => command.amps);
-      assert.deepEqual(attemptedAmps, [60, 60, 45]);
-    } finally {
-      automatic.stop();
-    }
-  } finally {
-    mock.timers.reset();
-    defineSignals(SIGNALS);
-    Reflect.deleteProperty(performance, "now");
-  }
 }
 
 if (failures.length > 0) {
@@ -1644,10 +1539,9 @@ console.log(
     `stuck at the floor can do; the floor stays above the ${breakEven.toFixed(1)} A break-even; the step varies ` +
     `with the error down to ${finestStep} A unclamped and reverses at worst ${worstReversals} times against the ` +
     `5 A ratchet's ${SHIPPED_WORST_REVERSALS}; every branch is exercised, every reason code is inside bounds.js ` +
-    `and has wording, and taking the controller back is one tap; against translated synthetic episodes a pack at ${TARGET_C} °C ` +
+    `and has wording; against translated synthetic episodes a pack at ${TARGET_C} °C ` +
     `holds when it is not heating and is reduced when it is, and one at ${TARGET_C - 1} °C is given current back; the ` +
-    `controller does not stand down on the echo of its own command through the real write runner, and does on a ` +
-    `setpoint that is not ours; on the translated 2026-09-09 shapes it neither over-throttles nor refuses to ` +
+    `controller ignores its own echo through the real write runner and treats a different setpoint as a ceiling; on the translated 2026-09-09 shapes it neither over-throttles nor refuses to ` +
     `climb from 45 A; the session-ahead veto turns a step down into a hold and does nothing else across ` +
     `${propertyCases} generated inputs — never at or above ${TARGET_C} °C, never a raise, never a step — suppresses ` +
     `the over-throttle on translated 2026-09-13 rings, reads the SOC rate as a lower bound and declines above ` +

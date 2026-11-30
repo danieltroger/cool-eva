@@ -69,7 +69,7 @@ export interface ChargeAutomatic {
  * imported, so the check can drive a whole replayed stop without a bus.
  */
 export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAutomaticOptions = {}): ChargeAutomatic {
-  if (options.enabled === false) {
+  if (options.enabled === false || options.customBmsConfigurationFlashed !== true) {
     // ⚠️ Inert, not merely held: with the env switch off there is nothing to subscribe to, no ring
     // worth filling and no rule worth running every minute for the life of the bike. One mode
     // record so the ride log says why nothing happened. src/fan/auto.ts does the same when the fan
@@ -97,7 +97,7 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
     riderCeilingAmps: null,
     commandInForceAmps: null,
     offWritePending: false,
-    fuseWatch: options.customBmsConfigurationFlashed ? startFuseWatch() : null,
+    fuseWatch: startFuseWatch(),
     faultState: "",
     samples: [],
     socSamples: [],
@@ -140,7 +140,7 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
         }
       }
     }
-    if (context.fuseWatch !== null && (changed["pack_a"] !== undefined || session !== undefined)) {
+    if (changed["pack_a"] !== undefined || session !== undefined) {
       updateFuseWatch(context.fuseWatch, commandInForce(context));
     }
   });
@@ -150,11 +150,12 @@ export function startChargeAutomatic(sink: ChargeCommandSink, options: ChargeAut
   return {
     state: () => stateOf(context),
     setMode: mode => {
-      context.offWritePending = mode === "off" && context.mode !== "off";
+      const switchingOff = mode === "off" && context.mode !== "off";
+      context.offWritePending = mode === "off" && (switchingOff || context.offWritePending);
       context.mode = mode;
       publishMode(context);
       setReason(context, decide(context).reason);
-      if (context.offWritePending) {
+      if (switchingOff) {
         void runTick(context);
       }
       console.warn(`charge-auto: mode set to ${mode}`);
@@ -189,7 +190,7 @@ interface AutoContext {
   riderCeilingAmps: number | null;
   commandInForceAmps: number | null;
   offWritePending: boolean;
-  fuseWatch: FuseWatch | null;
+  fuseWatch: FuseWatch;
   faultState: string;
   samples: TemperatureSample[];
   socSamples: SocSample[];
@@ -208,21 +209,24 @@ async function runTick(context: AutoContext): Promise<void> {
     // A command outlasting a tick is not a reason to send another one at the same pack.
     return;
   }
-  const decision = decide(context);
-  setReason(context, decision.reason);
-  if (decision.kind !== "command") {
-    return;
-  }
-  context.inFlight = true;
-  context.offWritePending = false;
+  let decision: ReturnType<typeof decide> | null = null;
   try {
+    decision = decide(context);
+    setReason(context, decision.reason);
+    if (decision.kind !== "command") {
+      return;
+    }
+    context.inFlight = true;
+    const offWrite = context.mode === "off";
     const outcome = await context.sink.commandChargeCurrent(decision.amps);
     if (outcome.succeeded) {
+      if (offWrite) {
+        context.offWritePending = false;
+      }
       // ⚠️ Recorded where `commandedAmps` is, and only on a command that LANDED: a refused one
       // changed no current, so making the rule wait to measure it would suppress the next tick for
-      // nothing. ⚠️ The first command of a session steps from the ceiling (`auto-curve.ts` reads
-      // `commandedAmps ?? ceiling`) and `stepTo` clamps to it, so with nothing commanded yet the
-      // move can only have been downwards.
+      // nothing. The current in force can be the bike's selection rather than one we sent,
+      // so a healthy minimum can rise from it; pacing starts only when our own command lands.
       context.lastCommand = { amps: decision.amps, atMs: monotonicNow() };
       context.commandInForceAmps = decision.amps;
       if (decision.holdAmps !== undefined) {
@@ -235,7 +239,10 @@ async function runTick(context: AutoContext): Promise<void> {
       console.warn(`charge-auto: ${decision.amps} A refused — ${outcome.message}`);
     }
   } catch (err) {
-    console.error(`charge-auto: commanding ${decision.amps} A failed`, err);
+    console.error(
+      `charge-auto: ${decision?.kind === "command" ? `commanding ${decision.amps} A` : "deciding current"} failed`,
+      err
+    );
   } finally {
     context.inFlight = false;
   }
@@ -243,29 +250,26 @@ async function runTick(context: AutoContext): Promise<void> {
 
 /** Reads the bus and asks the pure rule. Separate so the reading is visible next to the decision. */
 function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number | null } {
-  const modified = context.fuseWatch !== null;
-  const packTemperatureC = modified ? chargeReading("batt_temp_hi").value : latestValue("batt_temp_hi");
-  const ceiling = modified ? chargeReading("fast_dc_limit_max_a").value : latestValue("fast_dc_limit_max_a");
+  const packTemperatureC = chargeReading("batt_temp_hi").value;
+  const ceiling = chargeReading("fast_dc_limit_max_a").value;
   const input: ChargeAutoInput = {
     enabled: context.mode === "automatic",
     packTemperatureC,
     packTemperatureAgeMs: ageMs("batt_temp_hi"),
-    packTemperaturePlausible: modified ? packTemperatureC !== null : isPackTemperaturePlausible(packTemperatureC),
+    packTemperaturePlausible: packTemperatureC !== null,
     chargeManagerState: latestValue("charge_manager_state"),
     chargeManagerStateAgeMs: ageMs("charge_manager_state"),
     ceilingAmps: ceiling,
-    commandedAmps: modified
-      ? commandInForce(context)
-      : (context.commandInForceAmps ?? context.lastCommand?.amps ?? null),
+    commandedAmps: commandInForce(context),
     riderOverride: false,
     samples: context.samples,
-    socPercent: modified ? chargeReading("soc").value : latestValue("soc"),
+    socPercent: chargeReading("soc").value,
     socAgeMs: ageMs("soc"),
     socSamples: context.socSamples,
     // ⚠️ What the VEHICLE asks the station for, not what flows: `0x615` b2 leads the delivered
     // current by 0.03-2.40 s in all eight captured ramps (docs/charge-manager.md), and it is the
     // signal the pack's own taper moves. `pack_a` would answer the same question later and noisier.
-    requestedAmps: modified ? chargeReading("fast_dc_target_a").value : latestValue("fast_dc_target_a"),
+    requestedAmps: chargeReading("fast_dc_target_a").value,
     lastCommandAtMs: context.lastCommand?.atMs ?? null,
     nowMs: monotonicNow(),
   };
@@ -281,9 +285,6 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
           reason: CHARGE_AUTO_REASON.DISABLED,
         }
       : { kind: "hold", reason: CHARGE_AUTO_REASON.DISABLED };
-  }
-  if (context.fuseWatch === null) {
-    return { ...hold.decision, holdAmps: hold.amps };
   }
   if (chargeReading("charge_manager_state").value !== CHARGE_MANAGER_STATE_DC) {
     return { kind: "hold", reason: CHARGE_AUTO_REASON.NOT_DC };
@@ -302,7 +303,7 @@ function decide(context: AutoContext): ChargeAutoDecision & { holdAmps?: number 
   );
   const faultState = faults.join("; ");
   if (faultState !== context.faultState) {
-    console.warn(`charge-auto: limit fallbacks ${faultState || "cleared"}`);
+    console.warn(`charge-auto: limit faults ${faultState || "cleared"}`);
     context.faultState = faultState;
   }
   const minimum = composeLimits(limits);

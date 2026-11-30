@@ -1,6 +1,6 @@
 # Automatic DC charge current
 
-On a modified bike, `src/charge/auto.ts` commands the minimum of six charge limits. A stock-configured bike keeps the existing temperature hold: `auto-curve.ts` decides and `rate.ts` measures the heating, both pure. `scripts/check-charge-auto.ts` replays that hold; `scripts/check-charge-minimum.ts` replays the composed runner.
+On a modified bike, `src/charge/auto.ts` commands the minimum of six charge limits. A stock-configured bike has automatic charge control disabled. The temperature hold remains one pure limit: `auto-curve.ts` decides and `rate.ts` measures the heating, both pure. `scripts/check-charge-auto.ts` replays that hold; `scripts/check-charge-minimum.ts` replays the composed runner.
 
 ## Configured limits
 
@@ -8,17 +8,17 @@ The battery controller configuration written and read back on **2026-11-22** rep
 
 ## Stock BMS configuration
 
-Daniel reported on **2026-11-03** that with the stock BMS configuration the bike is already down to about **6 kW at 54 °C** and stays around that level. In that state, the controller only changes the maximum-current figure on the bike's dash; it does not control the actual DC charge current. This is Daniel's report about the stock configuration; the bounded-clamp measurements below concern the custom BMS configuration.
+Daniel reported on **2026-11-03** that with the stock BMS configuration the bike is already down to about **6 kW at 54 °C** and stays around that level. The previous controller only changed the maximum-current figure on the bike's dash; it did not control the actual DC charge current. This is Daniel's report about the stock configuration; the bounded-clamp measurements below concern the custom BMS configuration.
 
 ## The minimum
 
 Bike setup's `customBmsConfigurationFlashed` selects the minimum of the rider's ceiling, too hot, heat, plating, fuse and temperature hold. Each fresh DC tick (60 s) commands `clamp(floor(minimum), 1, live ceiling)` only if it differs from the command in force. The rider's ceiling is always present; an uninitialised hold (`amps: null`, no fault) contributes nothing. Too hot precedes heat so their zero-current tie names too hot. The heat target is currently 80 % SOC; no target-setting endpoint is exposed yet.
 
-`readings.ts` applies the shared plausibility bounds before the limits: BMS inputs and outside air expire after 5 s, coolant after 15 s. Missing/invalid/expired required inputs name a fault: heat, plating and too hot fall back to 0 A, fuse to 75 A; the hold retains its own value with a fault. Any fault forbids a rise above the command in force. Both a fault fallback and a physical zero (for example, too hot at 65 °C or plating below −15 °C) become a usable 1 A command. The journal names each faulted limit and input only when that fault state changes, including recovery. Heat credits the applied fan duty and enabled bridge, never the automatic fan target; no fitted fan means fan-off cooling, and no fitted probes means a coolant-inlet fault.
+`readings.ts` applies the shared plausibility bounds before the limits: BMS inputs and outside air expire after 5 s, coolant after 15 s. Missing, invalid or expired required inputs name a fault, and that limit contributes no value to the minimum. Any fault forbids a rise above the command in force; healthy limits can still lower it. A dead probe or unknown fan state therefore holds the current unless a healthy limit requires less. Only a physical zero from a healthy limit (for example, too hot at 65 °C or plating below −15 °C) becomes a usable 1 A command. The journal names each faulted limit and input only when that fault state changes, including recovery. Heat credits the applied fan duty and enabled bridge, never the automatic fan target; no fitted fan means fan-off cooling, and no fitted probes means a coolant-inlet fault.
 
-`fuse-watch.ts` retains fuse heat across charges and folds nonnegative measured `pack_a` on every change and at decisions. Outside fresh DC it folds zero; stale pack current uses the command in force. A process restart seeds the continuous-load equilibrium at the present temperature rather than granting cold-fuse peaks. The bike retains its last selection across key-off: unplug never restores a higher current. Mode and rider ceiling are memory only; the next charge resets to automatic and the live bike ceiling, and restart loses per-charge off.
+`fuse-watch.ts` retains fuse heat across charges and folds nonnegative measured `pack_a` on every change and at decisions. Outside fresh DC it folds zero; stale pack current uses the command in force. A process restart seeds the continuous-load equilibrium at the present temperature rather than granting cold-fuse peaks. Cool-eva writes nothing at unplug. The ride log shows a selection equal to the ceiling before logged session starts; it does not establish whether a lower selection persists across key-off. A ceiling-valued selection event at session start leaves the rider's ceiling at the bike's maximum. Mode and rider ceiling are memory only; the next charge resets to automatic and the live bike ceiling, and restart loses per-charge off.
 
-Commands still use the existing `charge-current` write path: write permission, bus lease, fresh session, live opcode and ceiling, and audit journal. With automatic reduction disabled in startup settings the runner is inert. A successful command stores amps and their monotonic instant together, because the hold's pacing must measure from the command that actually landed; refused writes advance neither the command nor the hold's own value.
+Commands still use the existing `charge-current` write path: write permission, bus lease, fresh session, live opcode and ceiling, and audit journal. With automatic reduction disabled in startup settings, or without the custom BMS setting, the runner is inert: no tick, dial event, manual write or off switch can make it command. A successful command stores amps and their monotonic instant together, because the hold's pacing must measure from the command that actually landed; refused writes advance neither the command nor the hold's own value.
 
 `charge_fuse_allowance_a` records the allowance. `charge_request_limit` records the binding limit at every active modified-bike decision: 0 rider ceiling, 1 too hot, 2 heat, 3 plating, 4 fuse, 5 temperature hold. `charge_auto_reason` continues to describe the hold; `RIDER` remains a historical code and is no longer emitted.
 
@@ -40,7 +40,7 @@ Under the archived config-15 limits, at a **true 55 °C** the BMS clamp released
 
 The current cliff follows the battery controller's **58 °C release**. It is a monitor/control expectation, not a change to a vehicle-controller parameter.
 
-## The temperature hold rule, whole
+## The rule, whole — temperature hold
 
 ```
 headroomKelvin = (57 − T) − observed heating rate × REACTION_MIN
@@ -98,7 +98,7 @@ T < 57  AND  the rule decided to LOWER  AND  (57 − T) − rate × sessionAhead
 
 ⚠️ **`minutesUntilTaperBites` is computed from what the vehicle is ASKING for, and that is not circular.** Once the controller has lowered the ceiling the vehicle asks for less — and a _lower_ current meets the envelope at a _higher_ SOC, so the horizon gets longer and the veto becomes less likely, not more. Throttling cannot talk the rule into throttling less.
 
-### Why the temperature hold does not use a charge target
+### The charge target, and why it is not here yet — the temperature hold
 
 #201 asked for a second clock as well — _"maybe have a prompt box for how far one wants to charge"_. That change to the temperature hold was built, measured and taken out again. The separate heat limit now uses an 80 % target; the hold still has none.
 
@@ -327,13 +327,13 @@ A pack at or past **58 °C** is unaffected: that branch runs first and on temper
 
 ## Fail-safe
 
-The temperature hold's pure rule holds on unusable temperature, a missing/faded DC session or ceiling, or a disabled input. On a modified bike the composed runner instead applies the fault fallbacks and no-rise rule above; it may lower to 1 A. No command is sent without a fresh DC session and usable live ceiling.
+The temperature hold's pure rule holds on unusable temperature, a missing/faded DC session or ceiling, or a disabled input. On a modified bike the composed runner omits faulted limits and applies the no-rise rule above; healthy limits may still lower the current, including to 1 A for a physical zero. No command is sent without a fresh DC session and usable live ceiling.
 
 ### Taking it back: the rider's ceiling
 
-A manual charge-current write sets the rider's ceiling for the next regular tick, at most 60 s later because its outgoing hook holds the bus lease; a non-echo CAN dial event sets the ceiling and decides immediately.
+On a modified bike, a manual charge-current write sets the rider's ceiling for the next regular tick, at most 60 s later because its outgoing hook holds the bus lease; a non-echo CAN dial event sets the ceiling and decides immediately.
 
-The control keeps running. Selecting the live ceiling removes the rider's extra restriction. Switching off writes the rider's ceiling once, then sends nothing further, including for the fuse, until the next charge; it does not leave a low automatic command behind as the meaning of off.
+The control keeps running. Selecting the live ceiling removes the rider's extra restriction. Switching off retries the rider's ceiling on subsequent ticks until one write succeeds, then sends nothing further, including for the fuse, until the next charge; it does not leave a low automatic command behind as the meaning of off.
 
 The echo is an exact comparison with `lastSentAmps`, recorded before transmission: on 2026-09-09, five of six automatic commands caused false rider detection about 1 ms after their own echo when recorded too late; all 21 matched sends echoed byte-identically, including 44 A off the dial's 5 A grid. The old ceiling exception is gone: the observed 75 A teardown reset now just sets the default ceiling. A failed transmission can leave an unsent value in `lastSentAmps`, and a missed session edge can let it outlive an unplug; either can swallow a rider event equal to that one value. A manual write still supplies its origin explicitly. The early echo stamp stays separate from the successful-command timestamp used for pacing.
 
@@ -349,7 +349,7 @@ The charge tab's sentence — _"Warming towards 57 °C too fast to catch — eas
 
 ⚠️ **The third edge is the session boundary, and it used to pass unmarked.** Until #204, `forgetSession()` cleared four fields on a `charge_manager_state` edge and recorded nothing — `context.reason` included — so for up to one 60 s tick `/charge-auto` answered with the _previous_ session's sentence over `commandedAmps: null`, reachable on any re-plug at the same charger quick enough that no tick intervenes. It now **re-decides and records the reason there**, so the endpoint's answer is true from the edge, and the record is itself a patch whenever the reason moves.
 
-**Re-decided rather than blanked, and after the clears.** The enum has no "unknown" arm: the boundary path re-decides the reason using emptied rings and the cleared command, and records it without transmitting. Switching off separately performs its one ceiling write.
+**Re-decided rather than blanked, and after the clears.** The enum has no "unknown" arm: the boundary path re-decides the reason using emptied rings and the cleared command, and records it without transmitting. Switching off separately completes its one successful ceiling write.
 
 ⚠️ **What it records is what the controller WOULD decide, not what it did.** Leaving a session is unambiguous — no DC session, so `NOT_DC`, "Waiting for a DC fast charge." Entering one answers `NO_HISTORY` only when the mode is automatic, `batt_temp_hi` is present, plausible and fresh, the ceiling has arrived, **and the pack is under 57 °C**; a pack arriving at a rapid charger at 57 after a hot run — the case this controller exists for — answers `BLIND_DESCENT` instead, which is a `kind: "command"` verdict whose _reason_ is recorded while nothing is commanded. `scripts/check-charge-auto.ts` §19 pins its fixture below the setpoint for exactly that reason — and below the cliff at 58, where `HARD_CEILING` answers before this arm is reached at all.
 

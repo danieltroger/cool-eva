@@ -22,7 +22,7 @@ export function readChargeLimits(
   const fanDuty = chargeReading("fan_duty_pct", null);
   const fanDriver = chargeReading("fan_driver_enabled", null);
   const fanEnabled = options.radiatorFanEnabled === true;
-  addLimit(limits, faults, "tooHot", hottest.value === null ? 0 : tooHot(hottest.value), hottest.fault);
+  addLimit(limits, faults, "tooHot", hottest.value === null ? null : tooHot(hottest.value), hottest.fault);
   addLimit(
     limits,
     faults,
@@ -31,7 +31,7 @@ export function readChargeLimits(
       stateOfCharge.value === null ||
       coolant.value === null ||
       (fanEnabled && inputFault(fanDuty, fanDriver) !== null)
-      ? 0
+      ? null
       : heatLimitAmperes({
           hottestCelsius: hottest.value,
           stateOfChargePercent: stateOfCharge.value,
@@ -46,7 +46,7 @@ export function readChargeLimits(
     faults,
     "plating",
     coldest.value === null || stateOfCharge.value === null
-      ? 0
+      ? null
       : platingLimitAmperes(coldest.value, stateOfCharge.value),
     inputFault(coldest, stateOfCharge)
   );
@@ -83,10 +83,11 @@ function addLimit(
   amps: number | null,
   fault: string | null
 ): void {
-  if (amps !== null) {
-    limits.push({ id, amps });
-  }
   if (fault !== null) {
     faults.push(`${id}: ${fault}`);
+    return;
+  }
+  if (amps !== null) {
+    limits.push({ id, amps });
   }
 }

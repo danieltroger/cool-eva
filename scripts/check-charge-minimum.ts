@@ -14,6 +14,7 @@ import { heatLimitAmperes } from "../src/charge/limits/heat.ts";
 import { platingLimitAmperes } from "../src/charge/limits/plating.ts";
 import { tooHot } from "../src/charge/limits/compose.ts";
 import { appendFuseSample, fuseLimitAmperes, seededFuseHistory } from "../src/charge/limits/fuse.ts";
+import { startFuseWatch, updateFuseWatch, type FuseWatch } from "../src/charge/fuse-watch.ts";
 import { chargeReading } from "../src/charge/readings.ts";
 import type { TemperatureSample } from "../src/charge/rate.ts";
 import type { SocSample } from "../src/charge/soc.ts";
@@ -24,32 +25,51 @@ async function checkChargeMinimum(): Promise<void> {
   Object.defineProperty(performance, "now", { configurable: true, value: () => nowMs });
   mock.timers.enable({ apis: ["setInterval"] });
   const originalWarn = console.warn;
+  const originalError = console.error;
   console.warn = (...messages: unknown[]) => warnings.push(messages.join(" "));
+  console.error = (...messages: unknown[]) => errors.push(messages.join(" "));
   try {
     await checkInputsAndModes();
+    expectedRaises = 0;
     let replayCommands = 0;
-    for (const session of await loadDcChargeFixtures()) {
+    const scenarios = (await loadDcChargeFixtures()).flatMap(session => [
+      { session, customBmsConfigurationFlashed: true, riderEvents: true },
+      { session, customBmsConfigurationFlashed: false, riderEvents: false },
+      { session, customBmsConfigurationFlashed: false, riderEvents: true },
+    ]);
+    for (const { session, customBmsConfigurationFlashed, riderEvents } of scenarios) {
       const first = session.samples[0];
       const hardware = { radiatorFanEnabled: session.samples.some(sample => sample.fan_duty_pct !== null) };
-      const harness = await beginCase(first, hardware);
+      const harness = await beginCase(first, { ...hardware, customBmsConfigurationFlashed });
+      if (!customBmsConfigurationFlashed) {
+        harness.automatic.setMode("off");
+        harness.automatic.setMode("automatic");
+        assert.deepEqual(
+          [harness.automatic.state().mode, harness.automatic.state().reason],
+          ["off", 0],
+          "stock reports disabled"
+        );
+      }
       const startedAtMs = nowMs;
       let nextTickAtMs = AUTO_TICK_MS;
       for (const sample of session.samples.slice(1)) {
         while (nextTickAtMs < sample.atMs) {
-          await advance(startedAtMs + nextTickAtMs);
+          await advance(harness, startedAtMs + nextTickAtMs);
           nextTickAtMs += AUTO_TICK_MS;
         }
         const previousMs = nowMs;
         nowMs = startedAtMs + sample.atMs;
-        await feed(sample);
-        mock.timers.tick(nowMs - previousMs);
-        await settle();
+        await feed(riderEvents ? sample : { ...sample, dc_charge_limit_selected_a: null });
+        if (!customBmsConfigurationFlashed && riderEvents) {
+          harness.automatic.noteChargeCurrentOutgoing(25, "manual");
+        }
+        await verifyTick(harness, nowMs - previousMs, sample.atMs === nextTickAtMs);
         if (nextTickAtMs === sample.atMs) {
           nextTickAtMs += AUTO_TICK_MS;
         }
       }
       while (nextTickAtMs <= session.durationMs) {
-        await advance(startedAtMs + nextTickAtMs);
+        await advance(harness, startedAtMs + nextTickAtMs);
         nextTickAtMs += AUTO_TICK_MS;
       }
       assert.deepEqual(
@@ -57,15 +77,20 @@ async function checkChargeMinimum(): Promise<void> {
         harness.commands.map(command => command.expected),
         session.id
       );
+      if (!customBmsConfigurationFlashed) {
+        assert.equal(harness.commands.length, 0, `${session.id}: stock sends nothing`);
+      }
       replayCommands += harness.commands.length;
       endCase(harness);
     }
     assert.ok(replayCommands > 0, "fixture must command currents");
+    assert.ok(expectedRaises > 0, "replay must expect rises");
     console.log(
-      `PASS charge minimum: ${replayCommands} fixture commands, input faults, seed, hold, dial, manual write and off`
+      `PASS charge minimum: ${replayCommands} fixture commands, ${expectedRaises} expected rises, stock disabled, faults, seed, hold, dial, manual write and off`
     );
   } finally {
     console.warn = originalWarn;
+    console.error = originalError;
     mock.timers.reset();
     Reflect.deleteProperty(performance, "now");
   }
@@ -89,19 +114,15 @@ async function checkInputsAndModes(): Promise<void> {
   }
   let harness = await beginCase({ batt_temp_hi: 30, batt_temp_lo: 30, soc: 10, ambient_temp: 20 });
   await tick(harness);
-  assert.equal(
-    harness.commands[0]?.actual,
-    Math.floor(
-      fuseLimitAmperes({
-        history: appendFuseSample(seededFuseHistory({ hottestPackCelsius: 30, outsideCelsius: 20 }), {
-          amperes: 100,
-          seconds: 60,
-        }),
-        temperature: { hottestPackCelsius: 30, outsideCelsius: 20 },
-      })
-    ),
-    "mid-session restart seeds continuous heat"
-  );
+  const seededAllowance = fuseLimitAmperes({
+    history: appendFuseSample(seededFuseHistory({ hottestPackCelsius: 30, outsideCelsius: 20 }), {
+      amperes: 100,
+      seconds: 60,
+    }),
+    temperature: { hottestPackCelsius: 30, outsideCelsius: 20 },
+  });
+  assert.equal(harness.commands[0]?.actual, Math.floor(seededAllowance), "mid-session restart seeds continuous heat");
+  assert.equal(latestValue("charge_fuse_allowance_a"), seededAllowance, "fuse allowance is recorded");
   assert.equal(harness.automatic.state().riderCeilingAmps, 100, "automatic echo leaves rider ceiling alone");
   endCase(harness);
 
@@ -112,24 +133,24 @@ async function checkInputsAndModes(): Promise<void> {
 
   harness = await beginCase({ coolant_in: -242, dc_charge_limit_selected_a: 40 });
   await tick(harness);
-  assert.equal(harness.commands[0]?.actual, 1, "sentinel is a fault, not extra heat allowance");
-  const faultWarnings = warnings.filter(message => message.includes("limit fallbacks heat: coolant_in")).length;
-  assert.equal(faultWarnings, 1, "heat fallback names its input once");
+  assert.equal(harness.commands.length, 0, "sentinel faults hold the current");
+  const faultWarnings = warnings.filter(message => message.includes("limit faults heat: coolant_in")).length;
+  assert.equal(faultWarnings, 1, "heat fault names its input once");
   await tick(harness);
   assert.equal(
-    warnings.filter(message => message.includes("limit fallbacks heat: coolant_in")).length,
+    warnings.filter(message => message.includes("limit faults heat: coolant_in")).length,
     faultWarnings,
     "fault warning is once per state"
   );
   endCase(harness);
 
   for (const outsideCelsius of [201, 200]) {
-    harness = await beginCase({ ambient_temp: outsideCelsius, dc_charge_limit_selected_a: 20 });
+    harness = await beginCase({ ambient_temp: outsideCelsius, dc_charge_limit_selected_a: 80 });
     await tick(harness);
     assert.equal(harness.commands.length, 0, "a fuse input fault cannot release a lower command");
     assert.ok(
       warnings.some(message => message.includes("fuse: ambient_temp")),
-      "fuse fallback names its input"
+      "fuse fault names its input"
     );
     endCase(harness);
   }
@@ -145,9 +166,14 @@ async function checkInputsAndModes(): Promise<void> {
         "tooHot wins the heat tie"
       );
     }
+    await feed({ batt_temp_hi: 40, batt_temp_lo: 40, coolant_in: 20 });
+    await tick(harness);
+    assert.ok((harness.commands.at(-1)?.actual ?? 0) > 1, "healthy limits restore current after a physical zero");
     endCase(harness);
   }
   harness = await beginCase({ batt_temp_hi: 45, batt_temp_lo: 45, coolant_in: 35 });
+  harness.riderCeilingAmps = 90;
+  harness.lastSentAmps = 90;
   harness.automatic.noteChargeCurrentOutgoing(90, "manual");
   record("dc_charge_limit_selected_a", 90);
   await settle();
@@ -159,13 +185,23 @@ async function checkInputsAndModes(): Promise<void> {
     [75],
     "next tick applies the minimum after a manual write"
   );
-  await feed({ dc_charge_limit_selected_a: 100 });
-  assert.equal(harness.automatic.state().riderCeilingAmps, 100, "dial sets ceiling");
+  await feed({ dc_charge_limit_selected_a: 90 });
+  assert.equal(harness.automatic.state().riderCeilingAmps, 90, "dial sets ceiling");
   assert.equal(harness.commands.length, 2, "dial decides immediately");
   assert.equal(harness.commands[1].actual, harness.commands[1].expected, "dial commands the minimum and keeps running");
+  harness.refusals = 2;
   harness.automatic.setMode("off");
   await settle();
-  assert.equal(harness.commands.at(-1)?.actual, 100, "off writes rider ceiling once");
+  assert.equal(harness.commands.at(-1)?.actual, 90, "off uses the rider ceiling");
+  harness.automatic.setMode("off");
+  assert.equal(harness.commands.length, 3, "repeating off does not retry before the tick");
+  await tick(harness);
+  await tick(harness);
+  assert.deepEqual(
+    harness.commands.slice(2).map(command => command.actual),
+    [90, 90, 90],
+    "off retries refused writes until success"
+  );
   const offCommands = harness.commands.length;
   harness.automatic.setMode("off");
   await tick(harness);
@@ -180,9 +216,20 @@ async function checkInputsAndModes(): Promise<void> {
   assert.equal(harness.commands.length, offCommands + 1, "next charge commands automatically");
   endCase(harness);
 
-  harness = await beginCase({ coolant_in: -242, batt_temp_hi: 58 }, { customBmsConfigurationFlashed: false });
-  await tick(harness);
-  assert.equal(harness.commands[0]?.actual, 85, "stock gets only the original hold");
+  harness = await beginCase({
+    batt_temp_hi: 58,
+    coolant_in: 10,
+    fast_dc_limit_max_a: 75,
+    dc_charge_limit_selected_a: 75,
+  });
+  harness.refusals = 1;
+  for (let tickNumber = 0; tickNumber < 3; tickNumber++) {
+    await tick(harness);
+  }
+  assert.deepEqual(
+    harness.commands.map(command => command.actual),
+    [60, 60, 45]
+  );
   endCase(harness);
   harness = await beginCase({ batt_temp_hi: 45, coolant_in: 35, fan_duty_pct: 0 });
   await tick(harness);
@@ -200,6 +247,60 @@ async function checkInputsAndModes(): Promise<void> {
     "heat uses the stopped fan"
   );
   endCase(harness);
+  for (const [key, invalid] of [
+    ["batt_temp_hi", 215],
+    ["batt_temp_lo", 215],
+    ["soc", 255],
+  ] as const) {
+    harness = await beginCase({ batt_temp_hi: 8, batt_temp_lo: 5, soc: 20, coolant_in: 8 });
+    await tick(harness);
+    const commandsBeforeFault = harness.commands.length;
+    await feed({ [key]: invalid });
+    await tick(harness);
+    assert.equal(harness.commands.length, commandsBeforeFault, `${key}: runner holds on fault`);
+    endCase(harness);
+  }
+  harness = await beginCase({ charge_manager_state: 2 });
+  await tick(harness);
+  assert.equal(harness.commands.length, 0, "no command outside DC");
+  endCase(harness);
+  harness = await beginCase({
+    batt_temp_hi: 55,
+    batt_temp_lo: 50,
+    coolant_in: 35,
+    dc_charge_limit_selected_a: 75,
+    pack_a: 75,
+  });
+  nowMs += AUTO_TICK_MS;
+  await feed(
+    Object.fromEntries(
+      Object.keys(BASE)
+        .filter(key => key !== "coolant_in")
+        .map(key => [key, latestValue(key)])
+    )
+  );
+  await verifyTick(harness, AUTO_TICK_MS, true);
+  assert.equal(harness.commands.length, 0, "expired coolant cannot lower current");
+  endCase(harness);
+  harness = await beginCase();
+  const originalSquareRoot = Math.sqrt;
+  Math.sqrt = () => {
+    Math.sqrt = originalSquareRoot;
+    throw new Error("synthetic heat limit");
+  };
+  try {
+    await tick(harness, false);
+    assert.equal(harness.commands.length, 0, "a throwing limit sends nothing");
+    assert.ok(
+      errors.some(message => message.includes("charge-auto") && message.includes("synthetic heat limit")),
+      "limit exception is logged"
+    );
+    await tick(harness);
+    assert.ok(harness.commands.length > 0, "a later tick still runs");
+  } finally {
+    Math.sqrt = originalSquareRoot;
+    endCase(harness);
+  }
 }
 
 async function beginCase(readings: Readings = {}, options = {}): Promise<Harness> {
@@ -219,9 +320,19 @@ async function beginCase(readings: Readings = {}, options = {}): Promise<Harness
       harness.soc = [];
       harness.holdAmps = null;
       harness.lastCommandAtMs = null;
+      if (changed.charge_manager_state.value === CHARGE_MANAGER_STATE_DC) {
+        harness.riderCeilingAmps = null;
+        harness.offWriteSucceeded = false;
+      }
     }
     if (changed.dc_charge_limit_selected_a !== undefined) {
       harness.inForce = changed.dc_charge_limit_selected_a.value;
+      if (changed.charge_manager_state === undefined && harness.inForce !== harness.lastSentAmps) {
+        harness.riderCeilingAmps = harness.inForce;
+      }
+    }
+    if (changed.pack_a !== undefined || changed.charge_manager_state !== undefined) {
+      updateFuseWatch(harness.fuse, harness.inForce);
     }
   });
   const automatic = startChargeAutomatic(
@@ -229,12 +340,18 @@ async function beginCase(readings: Readings = {}, options = {}): Promise<Harness
       commandChargeCurrent: async amps => {
         const expected = expectedCurrent(harness);
         harness.commands.push({ actual: amps, expected: expected.amps });
-        harness.holdAmps = expected.holdAmps;
-        harness.lastCommandAtMs = nowMs;
-        harness.inForce = amps;
-        harness.automatic.noteChargeCurrentOutgoing(amps, "automatic");
-        record("dc_charge_limit_selected_a", amps);
-        return { succeeded: true, message: "" };
+        const succeeded = harness.refusals === 0;
+        harness.refusals = Math.max(0, harness.refusals - 1);
+        if (succeeded) {
+          harness.holdAmps = expected.holdAmps;
+          harness.lastCommandAtMs = nowMs;
+          harness.inForce = amps;
+          harness.lastSentAmps = amps;
+          harness.offWriteSucceeded = harness.automatic.state().mode === "off";
+          harness.automatic.noteChargeCurrentOutgoing(amps, "automatic");
+          record("dc_charge_limit_selected_a", amps);
+        }
+        return { succeeded, message: succeeded ? "" : "synthetic refusal" };
       },
     },
     { customBmsConfigurationFlashed: true, coolantProbesEnabled: true, radiatorFanEnabled: true, ...options }
@@ -246,6 +363,11 @@ async function beginCase(readings: Readings = {}, options = {}): Promise<Harness
     soc: [],
     holdAmps: null,
     lastCommandAtMs: null,
+    riderCeilingAmps: null,
+    lastSentAmps: null,
+    refusals: 0,
+    offWriteSucceeded: false,
+    fuse: startFuseWatch(),
     inForce: chargeReading("dc_charge_limit_selected_a").value ?? latestValue("fast_dc_limit_max_a") ?? 1,
     unsubscribe,
     options: { customBmsConfigurationFlashed: true, coolantProbesEnabled: true, radiatorFanEnabled: true, ...options },
@@ -256,6 +378,7 @@ async function beginCase(readings: Readings = {}, options = {}): Promise<Harness
 function expectedCurrent(harness: Harness): { amps: number; holdAmps: number | null } {
   const state = harness.automatic.state();
   if (
+    !harness.options.customBmsConfigurationFlashed ||
     chargeReading("charge_manager_state").value !== CHARGE_MANAGER_STATE_DC ||
     chargeReading("fast_dc_limit_max_a").value === null
   ) {
@@ -263,7 +386,10 @@ function expectedCurrent(harness: Harness): { amps: number; holdAmps: number | n
   }
   const ceiling = chargeReading("fast_dc_limit_max_a").value ?? 1;
   if (state.mode === "off") {
-    return { amps: Math.min(ceiling, state.riderCeilingAmps ?? ceiling), holdAmps: harness.holdAmps };
+    return {
+      amps: harness.offWriteSucceeded ? Number.NaN : Math.min(ceiling, harness.riderCeilingAmps ?? ceiling),
+      holdAmps: harness.holdAmps,
+    };
   }
   const hottest = chargeReading("batt_temp_hi").value;
   const coldest = chargeReading("batt_temp_lo").value;
@@ -288,9 +414,12 @@ function expectedCurrent(harness: Harness): { amps: number; holdAmps: number | n
     nowMs,
   };
   const hold = temperatureHold(input, harness.holdAmps);
+  const fanKnown =
+    !harness.options.radiatorFanEnabled ||
+    (chargeReading("fan_duty_pct", null).fault === null && chargeReading("fan_driver_enabled", null).fault === null);
   const heat =
-    hottest === null || soc === null || coolant === null
-      ? 0
+    hottest === null || soc === null || coolant === null || !fanKnown
+      ? Infinity
       : heatLimitAmperes({
           hottestCelsius: hottest,
           stateOfChargePercent: soc,
@@ -301,34 +430,34 @@ function expectedCurrent(harness: Harness): { amps: number; holdAmps: number | n
             latestValue("fan_driver_enabled") === 1 &&
             (latestValue("fan_duty_pct") ?? 0) > 0,
         });
-  const plating = coldest === null || soc === null ? 0 : platingLimitAmperes(coldest, soc);
-  let amps = harness.options.customBmsConfigurationFlashed
-    ? Math.max(
-        1,
-        Math.min(
-          ceiling,
-          Math.floor(
-            Math.min(
-              state.riderCeilingAmps ?? ceiling,
-              heat,
-              plating,
-              hottest === null ? 0 : (tooHot(hottest) ?? Infinity),
-              latestValue("charge_fuse_allowance_a") ?? 75,
-              hold.amps ?? Infinity
-            )
-          )
-        )
+  const plating = coldest === null || soc === null ? Infinity : platingLimitAmperes(coldest, soc);
+  const fuse = updateFuseWatch(harness.fuse, harness.inForce);
+  let amps = Math.max(
+    1,
+    Math.floor(
+      Math.min(
+        ceiling,
+        harness.riderCeilingAmps ?? ceiling,
+        heat,
+        plating,
+        hottest === null ? Infinity : (tooHot(hottest) ?? Infinity),
+        fuse.fault === null ? fuse.amps : Infinity,
+        hold.fault === null ? (hold.amps ?? Infinity) : Infinity
       )
-    : hold.decision.kind === "command"
-      ? hold.decision.amps
-      : harness.inForce;
-  if ([hottest, coldest, soc, coolant, chargeReading("ambient_temp").value].some(value => value === null)) {
+    )
+  );
+  if (
+    [hottest, coldest, soc, coolant].some(value => value === null) ||
+    !fanKnown ||
+    fuse.fault !== null ||
+    hold.fault !== null
+  ) {
     amps = Math.min(amps, harness.inForce);
   }
   return { amps, holdAmps: hold.amps };
 }
 
-async function tick(harness: Harness): Promise<void> {
+async function tick(harness: Harness, checkDecision = true): Promise<void> {
   const readings: Readings = {};
   for (const key of Object.keys(BASE) as (keyof typeof BASE)[]) {
     readings[key] = latestValue(key);
@@ -336,15 +465,32 @@ async function tick(harness: Harness): Promise<void> {
   const previousMs = nowMs;
   nowMs += AUTO_TICK_MS;
   await feed(readings);
-  mock.timers.tick(nowMs - previousMs);
-  await settle();
+  await verifyTick(harness, nowMs - previousMs, checkDecision);
 }
 
-async function advance(nextMs: number): Promise<void> {
+async function advance(harness: Harness, nextMs: number): Promise<void> {
   const elapsedMs = nextMs - nowMs;
   nowMs = nextMs;
+  await verifyTick(harness, elapsedMs, true);
+}
+
+async function verifyTick(harness: Harness, elapsedMs: number, checkDecision: boolean): Promise<void> {
+  const expected = checkDecision ? expectedCurrent(harness).amps : Number.NaN;
+  const commandsBeforeTick = harness.commands.length;
+  const shouldSend =
+    Number.isFinite(expected) && (harness.automatic.state().mode === "off" || expected !== harness.inForce);
+  if (shouldSend && harness.automatic.state().mode === "automatic" && expected > harness.inForce) {
+    expectedRaises += 1;
+  }
   mock.timers.tick(elapsedMs);
   await settle();
+  if (checkDecision) {
+    assert.deepEqual(
+      harness.commands.slice(commandsBeforeTick).map(command => command.actual),
+      shouldSend ? [expected] : [],
+      "every tick sends the expected change, including rises"
+    );
+  }
 }
 
 async function feed(readings: Readings): Promise<void> {
@@ -373,6 +519,11 @@ type Harness = {
   soc: SocSample[];
   holdAmps: number | null;
   lastCommandAtMs: number | null;
+  riderCeilingAmps: number | null;
+  lastSentAmps: number | null;
+  refusals: number;
+  offWriteSucceeded: boolean;
+  fuse: FuseWatch;
   inForce: number;
   unsubscribe: () => void;
   options: { customBmsConfigurationFlashed: boolean; coolantProbesEnabled: boolean; radiatorFanEnabled: boolean };
@@ -393,5 +544,7 @@ const BASE = {
 };
 const signalKeys = new Set(SIGNALS.map(definition => definition.key));
 let nowMs = 0;
+let expectedRaises = 0;
 const warnings: string[] = [];
+const errors: string[] = [];
 await checkChargeMinimum();
