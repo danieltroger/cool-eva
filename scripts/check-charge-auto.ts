@@ -64,8 +64,13 @@ import { join } from "path";
 import { CHARGE_MANAGER_STATE_DC } from "../src/fan/curve.ts";
 import { defineSignals, latestValue, record } from "../src/can/signals.ts";
 import { SIGNALS } from "../src/can/registry.ts";
-import { startChargeAutomatic } from "../src/charge/auto.ts";
+import { AUTO_TICK_MS, startChargeAutomatic } from "../src/charge/auto.ts";
 import { createVcuWriteRunner } from "../src/vcu/write-runner.ts";
+import { mock } from "node:test";
+import assert from "node:assert/strict";
+import { ARCHIVE_SESSIONS } from "./charge-archive-sessions.ts";
+import { replayOpenLoop } from "./charge-auto-archive.ts";
+import { temperatureHold } from "../src/charge/limits/temperature-hold.ts";
 
 // The automatic DC charge-current controller, driven through the three real stops of 2026-09-07 and
 // a spread of weather it never saw. On a laptop, with no bike.
@@ -1575,6 +1580,130 @@ if (gridPaceHolds !== EXPECTED_GRID_PACE_HOLDS) {
     `§21 the pace held ${gridPaceHolds} of §11's grid ticks, not the pinned ${EXPECTED_GRID_PACE_HOLDS}. Zero would ` +
       `make §21 vacuous and a much larger number would make it a rule rather than a wait — re-derive it and say why`
   );
+}
+
+// ── §22 the real runner and the standalone rule command the same archive ──
+{
+  const holdInput = { ...HEALTHY };
+  holdInput.packTemperatureC = CLIFF_C;
+  assert.equal(temperatureHold({ ...holdInput, commandedAmps: 70 }, 60).amps, 45);
+  assert.equal(temperatureHold({ ...holdInput, commandedAmps: 60 }, 70).amps, 45);
+  holdInput.packTemperatureC = TARGET_C;
+  holdInput.commandedAmps = 70;
+  holdInput.samples = steady(TARGET_C, holdInput.nowMs);
+  const held = temperatureHold(holdInput, 60);
+  assert.deepEqual([held.decision.kind, held.amps], ["hold", 60]);
+  holdInput.packTemperatureC = null;
+  const fault = temperatureHold(holdInput, 60);
+  assert.deepEqual([fault.fault, fault.amps], ["batt_temp_hi", 60]);
+  let replayNowMs = 0;
+  let commands: { atMs: number; amps: number }[] = [];
+  let expectedCommandCount = 0;
+  let refuseNextCommand = false;
+  const archiveSignals = SIGNALS.map(definition =>
+    definition.key === "batt_temp_hi" || definition.key === "soc" ? { ...definition, deadband: -1 } : definition
+  );
+  Object.defineProperty(performance, "now", { configurable: true, value: () => replayNowMs });
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    record("soc", 0);
+    await Promise.resolve();
+    const automatic = startChargeAutomatic({
+      commandChargeCurrent: async amps => {
+        commands.push({ atMs: replayNowMs, amps });
+        const succeeded = !refuseNextCommand;
+        refuseNextCommand = false;
+        return { succeeded, message: succeeded ? "" : "synthetic refusal" };
+      },
+    });
+    try {
+      for (const session of ARCHIVE_SESSIONS) {
+        const sessionStartedAtMs = replayNowMs;
+        commands = [];
+        defineSignals(SIGNALS);
+        record("charge_manager_state", 0);
+        record("soc", 0);
+        record("fast_dc_target_a", 0);
+        await Promise.resolve();
+        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
+        record("fast_dc_limit_max_a", session.ceilingAmps);
+        await Promise.resolve();
+        const series = [
+          ["batt_temp_hi", session.temperature],
+          ["soc", session.soc],
+          ["fast_dc_target_a", session.requested],
+        ];
+        const events = series
+          .flatMap(([key, packed]) =>
+            (packed ? packed.split(" ") : []).map(entry => {
+              const [atMs, value] = entry.split(":").map(Number);
+              return { key, atMs, value };
+            })
+          )
+          .sort((left, right) => left.atMs - right.atMs);
+        let nextEvent = 0;
+        for (let tickAtMs = AUTO_TICK_MS; tickAtMs <= session.spanMs; tickAtMs += AUTO_TICK_MS) {
+          // These are already logged change events, including repeated values across resets.
+          defineSignals(archiveSignals);
+          while (nextEvent < events.length && events[nextEvent].atMs <= tickAtMs) {
+            const event = events[nextEvent++];
+            replayNowMs = sessionStartedAtMs + event.atMs;
+            record(event.key, event.value);
+            await Promise.resolve();
+          }
+          replayNowMs = sessionStartedAtMs + tickAtMs;
+          defineSignals(SIGNALS);
+          for (const key of [
+            "batt_temp_hi",
+            "soc",
+            "fast_dc_target_a",
+            "charge_manager_state",
+            "fast_dc_limit_max_a",
+          ]) {
+            const value = latestValue(key);
+            if (value !== null) {
+              record(key, value);
+            }
+          }
+          await Promise.resolve();
+          mock.timers.tick(AUTO_TICK_MS);
+          await Promise.resolve();
+        }
+        const expected = replayOpenLoop(session, AUTO_TICK_MS / 1000).commandsAt.map(({ atMs, amps }) => ({
+          atMs: sessionStartedAtMs + atMs,
+          amps,
+        }));
+        expectedCommandCount += expected.length;
+        if (JSON.stringify(commands) !== JSON.stringify(expected)) {
+          failures.push(
+            `§22 ${session.name}: runner ${JSON.stringify(commands)} differs from rule ${JSON.stringify(expected)}`
+          );
+        }
+      }
+      assert.ok(expectedCommandCount > 0, "expected archive commands must not be empty");
+      commands = [];
+      refuseNextCommand = true;
+      record("charge_manager_state", 0);
+      await Promise.resolve();
+      for (let tick = 0; tick < 3; tick += 1) {
+        replayNowMs += AUTO_TICK_MS;
+        record("batt_temp_hi", CLIFF_C);
+        record("fast_dc_limit_max_a", 75);
+        record("charge_manager_state", CHARGE_MANAGER_STATE_DC);
+        await Promise.resolve();
+        mock.timers.tick(AUTO_TICK_MS);
+        await Promise.resolve();
+      }
+      const attemptedAmps = commands.map(command => command.amps);
+      assert.deepEqual(attemptedAmps, [60, 60, 45]);
+    } finally {
+      automatic.stop();
+    }
+  } finally {
+    mock.timers.reset();
+    defineSignals(SIGNALS);
+    Reflect.deleteProperty(performance, "now");
+  }
 }
 
 if (failures.length > 0) {
