@@ -19,20 +19,20 @@ Names and units follow [the signal registry](../src/can/registry.ts). `null` mea
 | `cell_max_mv`                | mV   | Measured highest cell voltage                                              |
 | `coolant_in`                 | °C   | Coolant entering the battery                                               |
 | `ambient_temp`               | °C   | Ambient temperature sensor reading                                         |
-| `fan_duty_pct`               | %    | Radiator fan duty                                                          |
+| `fan_duty_pct`               | %    | Commanded radiator fan duty; the fan has no speed sensor                   |
 | `fast_dc_target_a`           | A    | Current the bike requests from the DC charger                              |
 | `fast_dc_limit_a`            | A    | The limit in force this second on the charge-manager frame                 |
 | `fast_dc_limit_max_a`        | A    | Configured DC current ceiling that bounds the bike's dial                  |
 | `dc_charge_limit_selected_a` | A    | Last observed DC current setting selected on the bike's dial               |
 | `charge_manager_state`       | byte | Charge-manager state code; `0x23` is the DC charging state                 |
 
-`fast_dc_limit_a` is not a station maximum or proof of which constraint binds. See [charge-manager.md](charge-manager.md#b0-cm_dc_max_curr--a-limit-put-on-trial-and-kept). Dial readings are events, held only within their recorded segment; an absent event remains unknown.
+`fast_dc_limit_a` is not a station maximum or proof of which constraint binds. See [charge-manager.md](charge-manager.md#b0-cm_dc_max_curr--a-limit-put-on-trial-and-kept). Dial readings are events, held only within their charge segment; an absent event remains unknown.
 
 ## Replay structure
 
-`samples` keeps the native same-time current, cell voltage, true/reported temperature and request observations. Coolant/fan readings use the preceding observation in the same thermal block; ambient and charge state use the same recording segment. No hold crosses a recording boundary. Other fields retain their recorded sampling and missing values.
+`samples` keeps the native same-time current, cell voltage, true/reported temperature and request observations. Coolant/fan readings use the preceding observation in the same thermal block; ambient and charge state use observations from the same Pi boot. No hold crosses a Pi boot boundary. Other fields retain their recorded sampling and missing values.
 
-`segmentElapsedMs` and `segmentRemainingMs` give each sample's position inside its original continuous recording, relative durations rather than timestamps. `currentGapMs` is the interval between the raw pack-current events bracketing the sample, or `null` when a bracket is missing. These let a voltage replay omit starts, stops and long observation gaps without retaining source identifiers.
+`segmentElapsedMs` and `segmentRemainingMs` give each sample's position inside its original continuous charge segment, relative durations rather than timestamps. `currentGapMs` is the interval between the raw pack-current events bracketing the sample, or `null` when a bracket is missing. These let a voltage replay omit starts, stops and long observation gaps without retaining source identifiers.
 
 `parameters` contains only `targetMillivolts` (`CELL_TARGET_DC`), `overshootMillivolts` (`CHG_OVERSHOOT_DC`) and `currentGain` (`FCHG_CURRENT_GAIN`) from the latest preceding parameter read. It is `null` before a read is available. A read establishes those values at that read, not proof that a later unobserved edit did not occur; inferred historical settings are not substituted.
 
@@ -40,7 +40,7 @@ Parameters are available for 25 sessions. Of the voltage samples, 7,377 have rep
 
 `thermalBlocks` retains the native integration grid and temperature edges separately from `samples`. Each block has `initial` hottest/coldest temperatures and inlet coolant, plus `samples` carrying `atMs`, SOC, true temperatures, inlet, fan duty and `rmsCurrentAmps`. The latter is derived interval RMS current in amperes. Multiply its square by the interval duration to preserve the measured current-squared integral up to the next sample. It is separate from measured `pack_a`.
 
-A new block begins after an observation gap or recording restart. Do not integrate between blocks. Non-null initial temperatures seed or reset the model; null initial temperatures at an adjacent restart carry the previous modeled temperatures while restarting the coolant projection. Initial inlet readings can precede the first sample or arrive within five seconds. `outsideCelsius` is the thermal replay's outside-air estimate from ambient temperature minus 5.7 °C, not a replacement for the recorded `ambient_temp` series.
+A new block begins after an observation gap or Pi reboot. Do not integrate between blocks. Non-null initial temperatures seed or reset the model; null initial temperatures at an adjacent Pi reboot carry the previous modeled temperatures while restarting the coolant projection. A block's initial inlet uses its first sample's reading when available; otherwise it reuses the session's starting inlet reading, which can be minutes old in later blocks. `outsideCelsius` is the thermal replay's outside-air estimate from ambient temperature minus 5.7 °C, not a replacement for the recorded `ambient_temp` series.
 
 The data does not include a training/validation split or model predictions. Replay acceptance belongs to the checks for the voltage taper, thermal limits and automatic current control; the loader checks only the session envelope. Sensor plausibility remains the consumer's responsibility.
 
