@@ -449,6 +449,10 @@ const CHECKS: SelfCheck[] = [
       "battery-model references, plating and heat monotonicity, the named minimum and recorded-current thermal replay",
   },
   {
+    script: "scripts/check-charge-forecast.ts",
+    covers: "charge forecast reference starts, step refinement, taper-knee and bike-SOC endpoints, and target minutes",
+  },
+  {
     script: "scripts/check-charge-soc-limit.ts",
     covers:
       "the SOC charge-limit command and decoder against frames the BIKE put on the bus: that the builder " +
