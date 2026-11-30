@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { loadDcChargeFixtures, type DcChargeThermalBlock } from "./dc-charge-fixtures.ts";
 import { platingLimitAmperes } from "../src/charge/limits/plating.ts";
 import { heatLimitAmperes } from "../src/charge/limits/heat.ts";
 import { composeLimits, tooHot, type LimitValue } from "../src/charge/limits/compose.ts";
@@ -9,7 +10,8 @@ import {
   coolantInletAtMinutes,
 } from "../src/charge/limits/pack-model.ts";
 
-function checkChargeLimits(): void {
+async function checkChargeLimits(): Promise<void> {
+  await checkThermalReplay();
   for (const [temperature, charge, expected] of [
     [17, 20, 71.68],
     [30, 40, 87.04],
@@ -60,6 +62,50 @@ function checkChargeLimits(): void {
   checkMonotonicity();
   checkMinimum();
   console.log("PASS battery limits: 20 reference values, monotonicity and named minimum");
+}
+
+async function checkThermalReplay(): Promise<void> {
+  const sessions = await loadDcChargeFixtures();
+  const errors: number[] = [];
+  let blocks = 0;
+  for (const session of sessions) {
+    let hottest = Number.NaN;
+    for (const block of session.thermalBlocks) {
+      hottest = replayThermalBlock(block, hottest, session.outsideCelsius);
+      blocks += 1;
+    }
+    // A gap has no observed current to integrate: only continuous visits give
+    // a whole-visit endpoint error. Every available block is still replayed.
+    if (session.thermalBlocks.length === 1) {
+      const observed = session.thermalBlocks[0].samples.at(-1)?.batt_temp_hi ?? Number.NaN;
+      errors.push(Math.abs(hottest - observed));
+    }
+  }
+  const meanAbsoluteError = errors.reduce((sum, error) => sum + error, 0) / errors.length;
+  assert.ok(meanAbsoluteError <= 1.5, `thermal hottest end MAE ${meanAbsoluteError} exceeds 1.5 °C`);
+  console.log(
+    `PASS thermal replay: ${sessions.length} sessions, ${blocks} blocks; ${errors.length} continuous visits, hottest end MAE ${meanAbsoluteError.toFixed(3)} °C`
+  );
+}
+
+function replayThermalBlock(block: DcChargeThermalBlock, previousHottest: number, outsideCelsius: number): number {
+  let hottest = block.initial.batt_temp_hi ?? previousHottest;
+  const start = {
+    hottestCelsius: hottest,
+    coolantInletCelsius: block.initial.coolant_in ?? Number.NaN,
+    ambientCelsius: outsideCelsius,
+    fanOn: true,
+  };
+  const beginningMs = block.samples[0].atMs;
+  for (let index = 0; index < block.samples.length - 1; index += 1) {
+    const sample = block.samples[index];
+    const elapsedMinutes = (sample.atMs - beginningMs) / 60000;
+    const durationMinutes = (block.samples[index + 1].atMs - sample.atMs) / 60000;
+    const coolant = coolantInletAtMinutes(start, hottest, elapsedMinutes, true);
+    hottest +=
+      temperatureDerivativeCelsiusPerMinute(sample.rmsCurrentAmps ?? Number.NaN, hottest, coolant) * durationMinutes;
+  }
+  return hottest;
 }
 
 function checkMonotonicity(): void {
@@ -127,4 +173,4 @@ function near(actual: number, expected: number, description: string): void {
   assert.ok(Math.abs(actual - expected) < 1e-6, `${description}: ${actual} instead of ${expected}`);
 }
 
-checkChargeLimits();
+await checkChargeLimits();

@@ -441,7 +441,8 @@ const CHECKS: SelfCheck[] = [
   },
   {
     script: "scripts/check-charge-limits.ts",
-    covers: "battery-model references, plating and heat monotonicity, and the minimum with its binding limit",
+    covers:
+      "battery-model references, plating and heat monotonicity, the named minimum and recorded-current thermal replay",
   },
   {
     script: "scripts/check-charge-soc-limit.ts",
