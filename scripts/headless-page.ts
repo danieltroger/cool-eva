@@ -66,6 +66,10 @@ export async function reloadPage(page: HeadlessPage): Promise<void> {
   await sendCommand(page.connection, "Page.reload", {}, page.sessionId);
 }
 
+export async function resetPageHistory(page: HeadlessPage): Promise<void> {
+  await sendCommand(page.connection, "Page.resetNavigationHistory", {}, page.sessionId);
+}
+
 interface PendingCommand {
   method: string;
   resolve: (result: Record<string, unknown>) => void;

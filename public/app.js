@@ -5,7 +5,6 @@ import van from "./vendor/van-1.6.1.js";
 import { chartTick, connect, connection, systemStatus, isStaleSampled, peek, signalState } from "./lib/store.js";
 import { headroomMvSampled } from "./lib/derive.js";
 import { chargeMode } from "./lib/charge-mode.js";
-import { chargeType } from "./lib/charge-write.js";
 import { HYPERMILE_HEADROOM_MV } from "./lib/range-readings.js";
 import { rememberCellReferences } from "./lib/cell-map.js";
 import { updateTrip } from "./lib/trip.js";
@@ -13,7 +12,7 @@ import { RideView } from "./views/ride.js";
 import { HypermileView, advanceRangeCountdowns } from "./views/hypermile.js";
 import { CellsView } from "./views/cells.js";
 import { ChargeView } from "./views/charge.js";
-import { ChargeLimitsView } from "./views/charge-limits.js";
+import { ChargeLimitsView, chargeLimitsAvailable } from "./views/charge-limits.js";
 import { AllView } from "./views/all.js";
 import { FaultsView } from "./views/faults.js";
 import { installWaypointRefresh, refreshStatus } from "./views/sheet.js";
@@ -60,7 +59,7 @@ const VIEWS = {
   hypermile: HypermileView,
   cells: CellsView,
   charge: ChargeView,
-  chargeLimits: ChargeLimitsView,
+  chargeLimits: () => (chargeLimitsAvailable() ? ChargeLimitsView() : ChargeView()),
   all: AllView,
   faults: FaultsView,
   more: SettingsPage,
@@ -110,19 +109,6 @@ function App() {
  * opened. See docs/dashboard-decisions.md §"A deep link buys exactly one pass".
  */
 const viewRuleMemory = { honourUrlTab: arrivedByDeepLink, wasCharging: false, wasCritical: false };
-
-van.derive(() => {
-  if (
-    currentView() === "chargeLimits" &&
-    settings.val !== null &&
-    connection.val === "live" &&
-    (settings.val.active.customBmsConfigurationFlashed !== true || chargeType.val !== "dc")
-  ) {
-    // Consume this charge-exit edge so the next chart tick keeps the fallback on Charge.
-    viewRuleMemory.wasCharging = chargeMode(peek, isStaleSampled) !== "none";
-    showTab("charge");
-  }
-});
 
 /**
  * Let the bike choose the screen, on the edges where it is entitled to.

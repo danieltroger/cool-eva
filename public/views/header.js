@@ -4,8 +4,7 @@ import van from "../vendor/van-1.6.1.js";
 import { connection, signalState, systemStatus } from "../lib/store.js";
 import { destination, destinationSection, moreSection, navigationTab, openDestination } from "../lib/destination.js";
 import { currentView, showView, hashForView, TABS } from "../lib/router.js";
-import { settings } from "../lib/settings.js";
-import { chargeType } from "../lib/charge-write.js";
+import { chargeLimitsAvailable } from "./charge-limits.js";
 
 const { a, div, header, nav, span } = van.tags;
 
@@ -74,7 +73,7 @@ function HeaderSwitch() {
       ? ["ride", "cooling"]
       : tab === "hypermile"
         ? ["hypermile", "cells"]
-        : tab === "charge" && settings.val?.active.customBmsConfigurationFlashed && chargeType.val === "dc"
+        : tab === "charge" && chargeLimitsAvailable()
           ? ["charge", "chargeLimits"]
           : [];
   if (views.length === 0) return span();

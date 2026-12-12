@@ -6,6 +6,7 @@ import { checkChargeReviewCases } from "./riding-charge-review-browser.ts";
 import { assertFixedLayout, resetLayoutClearance, layoutClearance } from "./riding-layout-browser.ts";
 import { assertChargeContent, checkChargeCases } from "./riding-charge-browser.ts";
 import { checkChargeNavigation } from "./riding-charge-navigation.ts";
+import { checkChargeLimitsNavigation } from "./riding-charge-limits-browser.ts";
 import { checkChargeActions } from "./riding-charge-actions.ts";
 import { checkSocEntryBrowser } from "./riding-soc-entry-browser.ts";
 import { assertRangeContent, checkRangeCases } from "./riding-range-browser.ts";
@@ -148,6 +149,7 @@ export async function checkRidingBrowser(page: HeadlessPage, previewFile: string
   await checkCellsNavigation(page, previewFile);
   await checkBmsBrowser(page, previewFile);
   await checkChargeNavigation(page, previewFile);
+  await checkChargeLimitsNavigation(page, previewFile);
   await checkFaultReportNavigation(page, previewFile);
   await checkChargeActions(page, previewFile);
   await checkSocEntryBrowser(page, previewFile);

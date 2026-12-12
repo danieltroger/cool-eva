@@ -1,6 +1,7 @@
 // @ts-check
 import van from "../vendor/van-1.6.1.js";
 import { chargeLimits, connection } from "../lib/store.js";
+import { settings } from "../lib/settings.js";
 import * as units from "../lib/units.js";
 import { chargeControlActive } from "./charge-controls.js";
 
@@ -51,6 +52,11 @@ export function ChargeLimitsView() {
       )
     );
   });
+}
+
+// The last wire view survives a dropped link; only a new snapshot can remove it.
+export function chargeLimitsAvailable() {
+  return settings.val?.active.customBmsConfigurationFlashed === true && chargeLimits.val !== null;
 }
 
 /** @param {import("../../src/ws.ts").ChargeLimitsView|null} view @param {boolean} [automatic] */
