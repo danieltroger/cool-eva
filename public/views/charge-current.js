@@ -100,7 +100,7 @@ function InputRow() {
       class: "probe-input charge-input",
       type: "number",
       inputmode: "numeric",
-      min: minimumCurrent,
+      min: 1,
       max: () => (chargeType.val === null ? null : liveCeiling(chargeType.val)),
       step: 1,
       name: "charge-current-amps",
@@ -120,15 +120,12 @@ function InputRow() {
     span({ class: "unit" }, "A")
   );
 }
-function minimumCurrent() {
-  return chargeType.val === "ac" ? 6 : 1;
-}
 function reportedCurrent() {
   return freshValue(chargeType.val === "ac" ? "charge_limit_a" : "fast_dc_target_a");
 }
 function edit() {
   const type = chargeType.val;
-  return chargeEdit(amps.val, reportedCurrent(), minimumCurrent(), type === null ? null : liveCeiling(type));
+  return chargeEdit(amps.val, reportedCurrent(), 1, type === null ? null : liveCeiling(type));
 }
 
 function SetButton() {
@@ -182,7 +179,7 @@ function Outcome() {
         return chargeConfirmationText(attemptedAmps.val, freshValue("charge_cmd_a"), acknowledgement);
       if (amps.val !== null) {
         if (edit().value === null)
-          return `Use ${minimumCurrent()}–${chargeType.val === null ? "—" : (liveCeiling(chargeType.val) ?? "—")} A`;
+          return `Use 1–${chargeType.val === null ? "—" : (liveCeiling(chargeType.val) ?? "—")} A`;
         if (edit().changed) return "Not sent";
       }
       const reported = reportedCurrent();

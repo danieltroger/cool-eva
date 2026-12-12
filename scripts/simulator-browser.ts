@@ -58,7 +58,8 @@ export async function checkSimulatorBrowser(page: HeadlessPage, shots?: string):
       await waitOnPage(page, `document.documentElement.dataset.theme===${JSON.stringify(theme)}`, "simulator theme");
       for (const route of ROUTES) {
         await evaluateOnPage(page, `simDestination.openRidingView(${JSON.stringify(route.name)})`);
-        await waitOnPage(page, `location.hash===${JSON.stringify(route.hash)}`, route.label);
+        const expectedHash = route.name === "chargeLimits" ? "#charge" : route.hash;
+        await waitOnPage(page, `location.hash===${JSON.stringify(expectedHash)}`, route.label);
         assert.equal(
           await evaluateOnPage(page, "document.documentElement.scrollWidth<=390"),
           true,
@@ -273,9 +274,12 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
     "(async()=>{const writes=await import('/lib/charge-write.js');writes.applyWriteStatus(await(await fetch('/vcu-write')).json())})()"
   );
   assert.equal(await evaluateOnPage(page, "simSettings.settings.rawVal.active.customBmsConfigurationFlashed"), true);
+  let wasOnLimits = false;
   for (const [session, contactor] of [
     [0, 0],
     [35, 0],
+    [35, 1],
+    [0, 0],
     [35, 1],
     [2, 0],
     [0, 1],
@@ -286,6 +290,18 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
       `simStore.apply({type:'patch',ts:Date.now(),signals:{charge_manager_state:{value:${session},unit:'',group:'charge',ts:Date.now()},fast_dc_contactor:{value:${contactor},unit:'',group:'charge',ts:Date.now()}}})`
     );
     await evaluateOnPage(page, "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    await evaluateOnPage(page, "simStore.chartTick.val++");
+    await evaluateOnPage(page, "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    if (session === 2 || wasOnLimits) {
+      assert.deepEqual(
+        await evaluateOnPage(
+          page,
+          "[!!document.querySelector('.header-switch [data-view=chargeLimits]'),location.hash]"
+        ),
+        [false, "#charge"],
+        "Limits is absent outside a modified DC session and ending DC returns from Limits to Charge"
+      );
+    }
     assert.deepEqual(
       await evaluateOnPage(
         page,
@@ -302,6 +318,26 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
       [session === 2 ? "AC current request" : null, session === 2],
       "a modified bike retains the AC current row and never mounts the DC direct-write row"
     );
+    if (session === 2) {
+      await evaluateOnPage(
+        page,
+        "(()=>{const field=document.querySelector('[name=charge-current-amps]');field.value='5';field.dispatchEvent(new Event('input',{bubbles:true}));})()"
+      );
+      await evaluateOnPage(page, "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+      assert.deepEqual(
+        await evaluateOnPage(
+          page,
+          "[document.querySelector('[name=charge-current-amps]').checkValidity(),document.querySelector('[data-charge-action=current]').disabled]"
+        ),
+        [true, false],
+        "the AC current field accepts 5 A and enables Set"
+      );
+    }
+    if (session === 35 && contactor === 1) {
+      await evaluateOnPage(page, "document.querySelector('.header-switch [data-view=chargeLimits]').click()");
+      await waitOnPage(page, "location.hash==='#charge/limits'", "DC Limits before the session ends");
+    }
+    wasOnLimits = session === 35 && contactor === 1;
   }
   await evaluateOnPage(
     page,
