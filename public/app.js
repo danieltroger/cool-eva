@@ -12,7 +12,7 @@ import { RideView } from "./views/ride.js";
 import { HypermileView, advanceRangeCountdowns } from "./views/hypermile.js";
 import { CellsView } from "./views/cells.js";
 import { ChargeView } from "./views/charge.js";
-import { ChargeLimitsView } from "./views/charge-limits.js";
+import { ChargeLimitsView, chargeLimitsAvailable } from "./views/charge-limits.js";
 import { AllView } from "./views/all.js";
 import { FaultsView } from "./views/faults.js";
 import { installWaypointRefresh, refreshStatus } from "./views/sheet.js";
@@ -59,7 +59,7 @@ const VIEWS = {
   hypermile: HypermileView,
   cells: CellsView,
   charge: ChargeView,
-  chargeLimits: () => (settings.val?.active.customBmsConfigurationFlashed ? ChargeLimitsView() : ChargeView()),
+  chargeLimits: () => (chargeLimitsAvailable() ? ChargeLimitsView() : ChargeView()),
   all: AllView,
   faults: FaultsView,
   more: SettingsPage,

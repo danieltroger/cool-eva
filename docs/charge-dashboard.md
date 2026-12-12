@@ -28,7 +28,7 @@ The DC curve keeps the exact seven observed points and 75 A cap intersections. T
 
 The approved AC card shows the committed AC setpoint (`charge_limit_a`) and observed dash ceiling (`ac_charge_ceiling_a`) in mains amperes, then the BMS charger-output grant (`charger_max_dc_a`) in pack amperes. The earlier assertion below that all AC values were charger-output values is superseded. `src/can/decode.ts` decodes CHG.PWR.REF as the AC dial setpoint; `src/can/charge-manager.ts` and [charge-manager.md](charge-manager.md#b1-cm_ac_max_curr--the-ac-ceiling) record that it is bounded by the supply-side AC limit. `src/can/charge-setpoint.ts` decodes the dash's AC command-ceiling byte. `src/can/decode-bms.ts` decodes the separate BMS charger-output current/voltage grant. These source blocks were opened for this change; no decoder or wire format changed.
 
-An absent dash ceiling stays unavailable/stale in the reading. The write path retains its existing server-matched 15 A fallback; that fallback is not displayed as a measured ceiling. The AC input follows the sketch's 6 A minimum, and DC keeps 1 A, each bounded by the existing live command ceiling. AC has no automatic-reduction card or DC temperature allowance.
+An absent dash ceiling stays unavailable/stale in the reading. The write path retains its existing server-matched 15 A fallback; that fallback is not displayed as a measured ceiling. AC and DC current inputs have a 1 A minimum, each bounded by the existing live command ceiling. AC has no automatic-reduction card or DC temperature allowance.
 
 ## Superseded layout and preserved findings
 

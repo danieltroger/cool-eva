@@ -286,6 +286,13 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
       `simStore.apply({type:'patch',ts:Date.now(),signals:{charge_manager_state:{value:${session},unit:'',group:'charge',ts:Date.now()},fast_dc_contactor:{value:${contactor},unit:'',group:'charge',ts:Date.now()}}})`
     );
     await evaluateOnPage(page, "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+    if (session === 2) {
+      assert.equal(
+        await evaluateOnPage(page, "!!document.querySelector('.header-switch [data-view=chargeLimits]')"),
+        false,
+        "a modified bike on AC has no Limits entry"
+      );
+    }
     assert.deepEqual(
       await evaluateOnPage(
         page,
@@ -302,6 +309,21 @@ async function checkActions(page: HeadlessPage, theme: string, shots?: string): 
       [session === 2 ? "AC current request" : null, session === 2],
       "a modified bike retains the AC current row and never mounts the DC direct-write row"
     );
+    if (session === 2) {
+      await evaluateOnPage(
+        page,
+        "(()=>{const field=document.querySelector('[name=charge-current-amps]');field.value='5';field.dispatchEvent(new Event('input',{bubbles:true}));})()"
+      );
+      await evaluateOnPage(page, "new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))");
+      assert.deepEqual(
+        await evaluateOnPage(
+          page,
+          "[document.querySelector('[name=charge-current-amps]').checkValidity(),document.querySelector('[data-charge-action=current]').disabled]"
+        ),
+        [true, false],
+        "the AC current field accepts 5 A and enables Set"
+      );
+    }
   }
   await evaluateOnPage(
     page,
